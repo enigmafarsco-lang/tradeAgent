@@ -36,8 +36,10 @@ echo "── مفسر: $PY ─────────────────�
 pip_install() {                       # pip_install <args…>
   if [ "${DRY_RUN:-0}" = "1" ]; then
     echo "   [dry-run] $PY -m pip install ${PIP_EXTRA[*]:-} $*"
+  elif [ "${#PIP_EXTRA[@]}" -gt 0 ]; then
+    "$PY" -m pip install "${PIP_EXTRA[@]}" "$@"
   else
-    "$PY" -m pip install "${PIP_EXTRA[@]:-}" "$@"
+    "$PY" -m pip install "$@"
   fi
 }
 
