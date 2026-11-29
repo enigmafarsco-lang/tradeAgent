@@ -485,3 +485,13 @@ def test_chart_window_moves_with_a_late_cursor(tmp_path) -> None:
     start = state["candles_offset"]
     assert start <= 2600 < start + len(state["candles"])
     assert start > 0
+
+
+def test_low_confidence_from_the_model_is_treated_as_flat() -> None:
+    """مدل «نوسانات متضاد» با اطمینان ۰.۳ می‌داد ولی down؛ نتیجه: ۳۰ معاملهٔ بازنده از ۳۱ تصمیم."""
+    from tradeagent.studio import _parse_reply
+
+    out = _parse_reply('{"direction":"down","strength":0.4,"confidence":0.30,"reason":"نوسانات متضاد"}', 3)
+    assert out["direction"] == "flat"
+    confident = _parse_reply('{"direction":"down","strength":0.4,"confidence":0.72,"reason":"شتاب منفی"}', 3)
+    assert confident["direction"] == "down"

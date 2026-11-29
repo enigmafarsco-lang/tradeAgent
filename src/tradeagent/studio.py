@@ -154,10 +154,16 @@ def _parse_reply(text: str, horizon: int) -> dict[str, Any]:
             return max(0.0, min(1.0, float(v)))
         except (TypeError, ValueError):
             return default
+    confidence = clamp(obj.get("confidence"), 0.5)
+    # قرارداد خودِ پرامپت: اطمینان زیر ۰.۴ یعنی نشانه‌ها متضادند → خنثی.
+    # مدل روی دادهٔ واقعی همین را می‌نوشت («نوسانات متضاد») ولی direction=down می‌داد و
+    # هر دقیقه یک معامله می‌ساخت؛ هزینه ۱bp روی هر کندل، حساب را می‌خورد.
+    if confidence < 0.4:
+        direction = "flat"
     return {
         "direction": direction,
         "strength": clamp(obj.get("strength"), 0.5),
-        "confidence": clamp(obj.get("confidence"), 0.5),
+        "confidence": confidence,
         "reason": str(obj.get("reason") or "").strip()[:200],
         "horizon": horizon,
     }
