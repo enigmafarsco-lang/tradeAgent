@@ -438,3 +438,17 @@ def test_missing_data_says_where_it_looked(tmp_path, monkeypatch) -> None:
     assert "0 فایل XAUUSD_i" in text
     assert "TRADEAGENT_TICK_LOGS" in text
     assert str(empty) in text
+
+
+def test_logs_next_to_the_home_folder_are_found(tmp_path, monkeypatch) -> None:
+    """دادهٔ واقعی در ~/trade-mcp/logs بود، نه ~/trade-mc/logs؛ باید خودش پیدایش کند."""
+    from tradeagent.lab import discover_tick_dirs
+
+    fake_home = tmp_path / "home"
+    logs = fake_home / "trade-mcp" / "logs"
+    logs.mkdir(parents=True)
+    (logs / "s1_ticks_XAUUSD_i_20261126.jsonl").write_text("{}\n", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.chdir(tmp_path)
+    found = discover_tick_dirs("XAUUSD_i")
+    assert logs in found

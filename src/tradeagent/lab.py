@@ -110,13 +110,34 @@ def find_tick_files(root: Path, symbol: str) -> list[Path]:
 
 
 SEARCH_HINTS = (
+    "~/trade-mcp/logs",
+    "~/trade-mcp",
     "~/trade-mc/logs",
     "~/trade-mc",
-    "~/Documents/GitHub/trade-mc/logs",
-    "~/Documents/GitHub/trade-mc",
+    "~/Documents/GitHub/trade-mcp/logs",
+    "~/Documents/GitHub/trade-mcp",
     "~/Documents/GitHub",
     "~/logs",
 )
+
+
+def search_roots(extra: Sequence[Path] = ()) -> list[Path]:
+    """ریشه‌هایی که برای پیدا کردن دادهٔ تیک گشته می‌شود (خانه + هینت‌ها + دادهٔ صریح)."""
+    import os
+
+    roots: list[Path] = []
+    env = os.environ.get("TRADEAGENT_TICK_LOGS")
+    if env:
+        roots.append(Path(env).expanduser())
+    roots.append(Path.cwd())
+    roots.extend(Path(h).expanduser() for h in SEARCH_HINTS)
+    try:
+        # هر پوشهٔ logs کنار خانه: ~/trade-mcp/logs، ~/<هر پروژه‌ای>/logs
+        roots.extend(p for p in Path.home().glob("*/logs") if p.is_dir())
+    except OSError:
+        pass
+    roots.extend(Path(x).expanduser() for x in extra)
+    return roots
 
 
 def symbols_in_logs(dirs: Sequence[Path]) -> list[str]:
@@ -137,15 +158,7 @@ def symbols_in_logs(dirs: Sequence[Path]) -> list[str]:
 
 def discover_tick_dirs(symbol: str, extra: Sequence[Path] = ()) -> list[Path]:
     """پوشه‌هایی که s1_ticks_<SYMBOL>_*.jsonl دارند (دادهٔ آفلاین ربات trade-mc)."""
-    import os
-
-    roots: list[Path] = []
-    env = os.environ.get("TRADEAGENT_TICK_LOGS")
-    if env:
-        roots.append(Path(env).expanduser())
-    roots.append(Path.cwd())
-    roots.extend(Path(h).expanduser() for h in SEARCH_HINTS)
-    roots.extend(Path(x).expanduser() for x in extra)
+    roots: list[Path] = search_roots(extra)
 
     found: list[Path] = []
     seen: set[str] = set()
@@ -174,15 +187,7 @@ def discover_tick_dirs(symbol: str, extra: Sequence[Path] = ()) -> list[Path]:
 
 def data_report(symbol: str, extra: Sequence[Path] = ()) -> str:
     """وقتی داده پیدا نشد: کجاها گشتیم و هر جا چه دیدیم (به‌جای «فایل پیدا نشد»)."""
-    import os
-
-    roots: list[Path] = []
-    env = os.environ.get("TRADEAGENT_TICK_LOGS")
-    if env:
-        roots.append(Path(env).expanduser())
-    roots.append(Path.cwd())
-    roots.extend(Path(h).expanduser() for h in SEARCH_HINTS)
-    roots.extend(Path(x).expanduser() for x in extra)
+    roots = search_roots(extra)
 
     lines = [f"  داده پیدا نشد. نماد: {symbol} · پوشهٔ جاری: {Path.cwd()}"]
     seen: set[str] = set()
