@@ -62,6 +62,19 @@ PYEOF
 if [ "$WHAT" = "chronos" ] || [ "$WHAT" = "both" ]; then
   echo "── نصب chronos-forecasting ──────────────────────────────────────"
   "$PY" -c "import chronos" 2>/dev/null || pip_install "chronos-forecasting>=1.5"
+
+  # venv با --system-site-packages ساخته می‌شود، پس numpy تازه روی numpy 1.26 سیستم سوار
+  # می‌شود و scipy سیستمی با «cannot import name 'Inf'» می‌ترکد. numpy 1.x را برمی‌گردانیم
+  # و pandas را هم در شاخهٔ ۲ نگه می‌داریم (chronos با pandas 3 آزمایش نشده).
+  NEED_FIX="$("$PY" - <<'PYEOF' 2>/dev/null || echo 1
+import numpy
+print(1 if int(numpy.__version__.split(".")[0]) >= 2 else 0)
+PYEOF
+)"
+  if [ "$NEED_FIX" = "1" ]; then
+    echo "── برگرداندن numpy به ۱.x (سازگاری با scipy سیستمی) ─────────────"
+    pip_install "numpy<2" "pandas<3"
+  fi
 fi
 
 if [ "$WHAT" = "kronos" ] || [ "$WHAT" = "both" ]; then
@@ -72,6 +85,15 @@ if [ "$WHAT" = "kronos" ] || [ "$WHAT" = "both" ]; then
   pip_install -r "$HOME/Kronos/requirements.txt"
   echo "   (KRONOS_PATH پیش‌فرض ~/Kronos است؛ اگر جای دیگری بردی ست کن)"
 fi
+
+echo "── آزمون سالم بودن زنجیرهٔ واردات ───────────────────────────────"
+"$PY" - <<'PYEOF'
+import numpy, pandas, scipy  # noqa: F401
+import torch
+import chronos  # noqa: F401
+print(f"   numpy {numpy.__version__} · pandas {pandas.__version__} · "
+      f"scipy {scipy.__version__} · torch {torch.__version__}")
+PYEOF
 
 echo "── آزمون: کارت، سرعت، یک پیش‌بینی واقعی ─────────────────────────"
 export PYTHONPATH="src${PYTHONPATH:+:$PYTHONPATH}"
