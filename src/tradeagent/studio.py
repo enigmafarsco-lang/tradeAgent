@@ -124,6 +124,27 @@ def _utc(ts: Any) -> str:
         return "-"
 
 
+def wilson_interval(hits: int, n: int, z: float = 1.96) -> tuple[float, float]:
+    """بازهٔ اطمینان ۹۵٪ برای یک نسبت (بدون هیچ کتابخانه‌ای)."""
+    if n <= 0:
+        return (0.0, 0.0)
+    p = hits / n
+    denom = 1 + z * z / n
+    center = (p + z * z / (2 * n)) / denom
+    half = z * ((p * (1 - p) / n + z * z / (4 * n * n)) ** 0.5) / denom
+    return (max(0.0, center - half), min(1.0, center + half))
+
+
+def binom_p_greater(hits: int, n: int, p0: float = 0.5) -> float:
+    """احتمال اینکه با شانسِ p0 دست‌کم این‌قدر برد بیاید (تک‌دامنه) — «واقعاً بهتر از سکه است؟»"""
+    if n <= 0:
+        return 1.0
+    from math import comb
+
+    tail = sum(comb(n, k) * (p0 ** k) * ((1 - p0) ** (n - k)) for k in range(hits, n + 1))
+    return min(1.0, max(0.0, tail))
+
+
 def _digest(candles: Sequence[Candle], i: int, window: int = 30) -> dict[str, Any]:
     """تصویر عددی فشردهٔ گذشته برای مدل.
 
@@ -620,6 +641,14 @@ class Studio:
             "breakeven_ok": bool(scored) and (sum(abs(p.actual_bp or 0) for p in scored) / len(scored))
             > self.cost_bp,
             },
+            "significance": self._significance(directional),
+            "flat": {
+                "n": len(scored) - len(directional),
+                "share_pct": round(100.0 * (len(scored) - len(directional)) / len(scored), 1) if scored else 0.0,
+                "quiet_hit_pct": round(100.0 * sum(1 for p in scored if p.direction == "flat" and p.hit)
+                                       / max(1, len(scored) - len(directional)), 1),
+            },
+            "baselines": self._baselines(),
             "trades": self.trade_stats(),
             "by_direction": bucket(lambda p: p.direction),
             "by_source": bucket(lambda p: p.source),
@@ -631,6 +660,23 @@ class Studio:
                  "source": p.source, "reason": p.reason}
                 for p in self.preds[-30:]
             ],
+        }
+
+    def _significance(self, directional: list[Any]) -> dict[str, Any]:
+        """۳۲ تصمیم درست یعنی چه؟ بازهٔ اطمینان و p تا عدد را بزرگ‌تر از واقعیت نخوانیم."""
+        n = len(directional)
+        hits = sum(p.hit or 0 for p in directional)
+        lo, hi = wilson_interval(hits, n)
+        p_value = binom_p_greater(hits, n)
+        return {
+            "n": n,
+            "hits": hits,
+            "hit_pct": round(100.0 * hits / n, 1) if n else 0.0,
+            "ci_low_pct": round(100.0 * lo, 1),
+            "ci_high_pct": round(100.0 * hi, 1),
+            "p_value": round(p_value, 3),
+            "significant": bool(n >= 30 and p_value < 0.05),
+            "enough_samples": n >= 30,
         }
 
     @staticmethod
@@ -650,6 +696,7 @@ class Studio:
     def review_markdown(self) -> str:
         r = self.review()
         d, st, tot, tr = r["data"], r["settings"], r["totals"], r["trades"]
+        sig = r["significance"]
         lines = [
             f"# گزارش استودیو — {r['symbol']}",
             "",
@@ -665,9 +712,16 @@ class Studio:
             f"- آستانهٔ خنثی: {st['flat_bp']}bp · هزینهٔ هر معامله: {st['cost_bp']}bp · کمترین اطمینان: {st['min_conf']}",
             "",
             "## نتیجه",
-            f"- تصمیم: {tot['decisions']} · سنجیده: {tot['scored']} · دقت کل: **{tot['hit_pct']}%**",
+            f"- تصمیم: {tot['decisions']} · سنجیده: {tot['scored']} · جهت‌دار: {tot['directional']} "
+            f"· خنثی: {r['flat']['n']} ({r['flat']['share_pct']}%)",
             f"- منبع تصمیم‌ها: {self._source_line(r['by_source'])}",
-            f"- فقط جهت‌دار (up/down): {tot['directional']} تصمیم · دقت: **{tot['directional_hit_pct']}%**",
+            f"- **دقت جهت‌دار: {sig['hit_pct']}%** ({sig['hits']}/{sig['n']}) · بازهٔ ۹۵٪: "
+            f"{sig['ci_low_pct']}–{sig['ci_high_pct']}% · p در برابر سکه: {sig['p_value']} → "
+            + ("از شانس جدا است" if sig["significant"] else
+               ("با این تعداد تصمیم، از شانس جدا نیست" if sig["enough_samples"]
+                else "تعداد تصمیم جهت‌دار برای هر قضاوتی کم است")),
+            f"- «خنثی» یعنی دست نگه داشتن، نه پیش‌بینی جهت؛ در {r['flat']['quiet_hit_pct']}% این دقیقه‌ها "
+            f"حرکت زیر آستانهٔ {st['flat_bp']}bp ماند",
             f"- میانگین حرکت واقعی بعد از افق: {tot['avg_actual_bp']:+.2f}bp · خطای مدل: {tot['model_errors']}",
             f"- دقیقه‌های مرده که رد شدند (بازار بسته): {tot.get('frozen_skipped', 0)}",
             f"- میانگین |حرکت| در افق: {tot.get('avg_abs_move_bp', 0):.2f}bp در برابر هزینهٔ {st['cost_bp']}bp "
@@ -678,6 +732,21 @@ class Studio:
             f"- برد: {tr['wins']} ({tr['win_pct']}%) · خالص: {tr['net_bp']:+.2f}bp · "
             f"ناخالص: {tr.get('gross_bp', 0):+.2f}bp · هزینه: {tr.get('cost_paid_bp', 0):.0f}bp",
             "",
+        ]
+        bl = r.get("baselines") or {}
+        if bl:
+            lines += [
+                "## مقایسه با مبنا (همان کندل‌ها، همان افق)",
+                "",
+                "| روش | دقت جهت‌دار | خالص |",
+                "| --- | --- | --- |",
+                f"| مدل | {sig['hit_pct']}% | {r['trades']['net_bp']:+.2f}bp |",
+            ]
+            for name, v in bl.items():
+                net = "—" if v.get("net_bp") is None else f"{v['net_bp']:+.2f}bp"
+                lines.append(f"| {name} | {v['hit_pct']}% | {net} |")
+            lines.append("")
+        lines += [
             "## تفکیک",
             "",
             "| گروه | تعداد | دقت |",
@@ -758,6 +827,8 @@ class Studio:
         scored = [p for p in self.preds if p.hit is not None and p.actual_bp is not None]
         if not scored:
             return {}
+        up_hits = sum(1 for p in scored if (p.actual_bp or 0) > 0)
+        down_hits = sum(1 for p in scored if (p.actual_bp or 0) < 0)
         up_net = sum(p.actual_bp - self.cost_bp for p in scored)
         rule_hits = 0
         for p in scored:
@@ -766,8 +837,9 @@ class Studio:
             hit = (p.actual_bp > 0) if direction == "up" else (p.actual_bp < 0)
             rule_hits += int(hit)
         return {
-            "همیشه بالا": {"hit_pct": round(100.0 * sum(1 for p in scored if p.actual_bp > 0) / len(scored), 1),
+            "همیشه بالا": {"hit_pct": round(100.0 * up_hits / len(scored), 1),
                            "net_bp": round(up_net, 2)},
+            "همیشه پایین": {"hit_pct": round(100.0 * down_hits / len(scored), 1), "net_bp": None},
             "قاعدهٔ ۵ دقیقه": {"hit_pct": round(100.0 * rule_hits / len(scored), 1), "net_bp": None},
         }
 

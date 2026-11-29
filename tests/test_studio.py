@@ -300,7 +300,7 @@ def test_review_markdown_says_what_was_tested(tmp_path) -> None:
     studio.walk(limit=25)
     md = (tmp_path / "st" / "review.md").read_text(encoding="utf-8")
     for part in ("# گزارش استودیو", "## داده", "## تنظیمات", "## نتیجه", "## معاملات کاغذی",
-                 "فقط جهت‌دار", "| جهت: up", "## ۳۰ تصمیم آخر"):
+                 "دقت جهت‌دار", "بازهٔ ۹۵٪", "## مقایسه با مبنا", "| جهت: up", "## ۳۰ تصمیم آخر"):
         assert part in md, part
     saved = json.loads((tmp_path / "st" / "review.json").read_text(encoding="utf-8"))
     assert saved["totals"]["decisions"] == 25
@@ -321,8 +321,9 @@ def test_review_file_is_served_for_download(tmp_path) -> None:
     studio.walk(limit=12)
     port = _serve_in_thread(studio, tmp_path / "st")
     body = urllib.request.urlopen(f"http://127.0.0.1:{port}/review.md").read().decode()
-    assert "گزارش استودیو" in body and "دقت کل" in body
+    assert "گزارش استودیو" in body and "دقت جهت‌دار" in body
     assert "این چه چیزی را پیش‌بینی می‌کند؟" in app_html("XAUUSD_i", port)
+    assert "منبع تصمیم‌ها" in body
 
 
 def test_frozen_minutes_are_skipped_by_default(tmp_path) -> None:
