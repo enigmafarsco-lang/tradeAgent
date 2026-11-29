@@ -70,7 +70,8 @@ case "$WHAT" in
   timesfm)      PIP_PKG="timesfm[torch]";            WEIGHTS="google/timesfm-2.5-200m-pytorch" ;;
   # این دو بسته نسخه‌های قدیمی numpy/transformers را زورکی پایین می‌آورند و مدل‌های
   # قبلی را می‌شکنند؛ پس بدون وابستگی نصب می‌شوند و وابستگی مشترک پایین‌تر پین می‌شود.
-  moirai)       PIP_PKG="--no-deps uni2ts";          PIP_EXTRA_PKGS="gluonts lightning"
+  moirai)       PIP_PKG="--no-deps uni2ts"
+                PIP_EXTRA_PKGS="gluonts lightning jaxtyping einops hydra-core"
                 WEIGHTS="Salesforce/moirai-1.0-R-small" ;;
   moment)       PIP_PKG="--no-deps momentfm";         WEIGHTS="AutonLab/MOMENT-1-large" ;;
   kronos)       CLONE_KRONOS=1; WEIGHTS="NeoQuasar/Kronos-small NeoQuasar/Kronos-Tokenizer-base" ;;
@@ -118,13 +119,15 @@ if [ -n "$WEIGHTS" ]; then
   echo "── وزن‌های مدل (بدون hub، با curl تا پروکسی SOCKS هم کار کند) ────"
   for repo in $WEIGHTS; do
     DEST_DIR="${TRADEAGENT_TSFM_CACHE:-$HOME/.cache/tradeagent/tsfm}/${repo//\//__}"
-    if [ -s "$DEST_DIR/config.json" ] || [ -s "$DEST_DIR/model.ckpt" ]; then
+    if "$PY" -c "import sys; from tradeagent.tsfm import has_weights; sys.exit(0 if has_weights('$repo') else 1)" 2>/dev/null; then
       echo "   از قبل هست: $DEST_DIR"
-    else
-      TSFM_MODEL="$repo" ./scripts/fetch-tsfm-model.sh || {
-        echo "   ⚠ دانلود $repo نشد. یک‌بار دستی:"
-        echo "     TSFM_PROXY=socks5h://127.0.0.1:10808 ./scripts/fetch-tsfm-model.sh $repo"
-      }
+      continue
+    fi
+    # مخزن به‌عنوان آرگومان (نه متغیر) — نسخهٔ قدیمی نام مدل را عوض نمی‌کرد
+    if ! ./scripts/fetch-tsfm-model.sh "$repo"; then
+      echo "   ⚠ دانلود $repo نشد. یک‌بار دستی با پروکسی:"
+      echo "     TSFM_PROXY=socks5h://127.0.0.1:10808 ./scripts/fetch-tsfm-model.sh $repo"
+      MISSING_WEIGHTS=1
     fi
   done
 fi
@@ -140,4 +143,8 @@ PYEOF
 
 echo "── آزمون: کارت، سرعت، یک پیش‌بینی واقعی ─────────────────────────"
 export PYTHONPATH="src${PYTHONPATH:+:$PYTHONPATH}"
-exec "$PY" -m tradeagent.cli studio --tsfm-selftest --tsfm "$WHAT"
+# سنجش سالم بودن: اگر وزن نیامده بود این هم شکست می‌خورد، ولی نباید نصب را «ناموفق» جا بزند
+"$PY" -m tradeagent.cli studio --tsfm-selftest --tsfm "$WHAT" || {
+  echo "   ⚠ آزمون بار کردن $WHAT رد شد — با TSFM_PROXY=… ./scripts/install-tsfm.sh $WHAT دوباره بزن"
+  exit 1
+}

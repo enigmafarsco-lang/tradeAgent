@@ -124,6 +124,35 @@ def has_weights(model_id: str) -> bool:
     return any((local / name).exists() for name in WEIGHT_FILES)
 
 
+def weight_repos(kind: str) -> list[str]:
+    """همهٔ مخزن‌هایی که این مدل برای اجرا لازم دارد (Kronos دو تا دارد)."""
+    sp = spec(kind)
+    repos = [sp["model"]]
+    if sp["family"] == "kronos":
+        repos.append("NeoQuasar/Kronos-Tokenizer-base")
+    return repos
+
+
+def missing_weights(kind: str) -> list[str]:
+    return [r for r in weight_repos(kind) if not has_weights(r)]
+
+
+def fetch_hint(kind: str) -> str:
+    repos = " ".join(missing_weights(kind) or weight_repos(kind))
+    return f"./scripts/fetch-tsfm-model.sh {repos}"
+
+
+def _require_weights(kind: str) -> None:
+    """بدون وزن، hub پایتونی پروکسی SOCKS را نمی‌فهمد و خطای گیج‌کننده می‌دهد.
+    پس همان اول با زبان آدم حرف می‌زنیم و هیچ تماسی با اینترنت نمی‌زنیم."""
+    missing = missing_weights(kind)
+    if missing:
+        raise RuntimeError(
+            f"وزن‌های {kind} روی دیسک نیست ({', '.join(missing)}) — یک‌بار دانلود کن: "
+            f"{fetch_hint(kind)}"
+        )
+
+
 def _local_or_id(model_id: str) -> tuple[str, dict[str, Any]]:
     """اگر وزن‌ها از قبل دانلود شده‌اند، مسیر محلی + local_files_only."""
     if has_weights(model_id):
@@ -425,6 +454,11 @@ def build_forecaster(kind: str = "chronos", model: str | None = None,
                      device: str | None = None) -> Callable[..., list[Forecast]]:
     """مدل را بار می‌کند. خطاها فارسی و صریح‌اند تا در اپ «چرا کار نکرد» معلوم باشد."""
     sp = spec(kind)
+    if sp["family"] == "kronos":
+        root = Path(os.environ.get("KRONOS_PATH", "~/Kronos")).expanduser()
+        if not (root / "model").is_dir():
+            raise RuntimeError(f"مخزن Kronos نیست در {root} — `{sp['install']}`")
+    _require_weights(kind)
     loader = _LOADERS[sp["family"]]
     return loader(sp, model, device)
 

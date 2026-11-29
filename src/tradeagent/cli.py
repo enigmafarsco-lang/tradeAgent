@@ -427,7 +427,7 @@ def cmd_studio(cfg: Any, args: Any) -> int:
     report_dir = cfg.root / "reports" / "studio"
 
     if getattr(args, "tsfm_list", False):
-        from .tsfm import ZOO, has_weights, installed, torch_info
+        from .tsfm import ZOO, installed, missing_weights, torch_info
 
         info = torch_info()
         print(f"  torch: {'آماده · ' + str(info.get('name')) if info.get('ok') else info.get('why')}")
@@ -435,7 +435,7 @@ def cmd_studio(cfg: Any, args: Any) -> int:
         print("  | --- | --- | --- | --- | --- | --- |")
         for kid, sp in ZOO.items():
             ok, _why = installed(kid)
-            weights = "دارد" if has_weights(sp["model"]) else "ندارد"
+            weights = "دارد" if not missing_weights(kid) else "ندارد"
             print(f"  | `{kid}` | {sp['params']} | {sp['pip'] or 'مخزن گیت'} | "
                   f"{'✅' if ok else '✗'} | {weights} | `{sp['install']}` |")
         print("  برای سنجش همهٔ نصب‌شده‌ها در یک جدول:")

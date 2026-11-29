@@ -5,6 +5,7 @@
 #   MODELS="timesfm moirai" ./scripts/bench-all-tsfm.sh # فقط چند مدل
 #   HORIZONS=3,15 ./scripts/bench-all-tsfm.sh          # افق‌های کمتر = سریع‌تر
 #   SKIP_INSTALL=1 ./scripts/bench-all-tsfm.sh         # فقط سنجش مدل‌های نصب‌شده
+#   TSFM_PROXY=socks5h://127.0.0.1:10808 ./scripts/bench-all-tsfm.sh   # با پروکسی
 #
 # خروجی هم روی صفحه می‌آید و هم در $HOME/trade-mcp/tsfm-bench.log جمع می‌شود.
 set -uo pipefail
@@ -20,19 +21,49 @@ MODELS="${MODELS:-chronos chronos-base chronos2 timesfm moirai moment kronos}"
 HORIZONS="${HORIZONS:-1,3,5,10,15}"
 mkdir -p "$(dirname "$LOG")"
 
-# نصب تک‌به‌تک: هر مدل مستقل. اگر یکی نصب نشد، بقیه ادامه می‌دهند.
+state() {   # state <مدل> → pkg|weights (0/1 0/1)
+  "$PY" - "$1" <<'PY' 2>/dev/null || echo "0 0"
+import sys
+from tradeagent.tsfm import installed, missing_weights
+ok, _ = installed(sys.argv[1])
+print(f"{1 if ok else 0} {0 if ok and missing_weights(sys.argv[1]) else 1}")
+PY
+}
+
+READY=""
 for m in $MODELS; do
-  if [ "${SKIP_INSTALL:-0}" = "1" ]; then continue; fi
-  if "$PY" -c "import sys; from tradeagent.tsfm import installed; sys.exit(0 if installed('$m')[0] else 1)" 2>/dev/null; then
-    echo "── $m: از قبل نصب است"
+  read -r PKG WTS <<<"$(state "$m")"
+  if [ "$SKIP_INSTALL" != "1" ] && { [ "$PKG" = "0" ] || [ "$WTS" = "0" ]; }; then
+    echo "══ نصب $m ═══════════════════════════════════════════════════════"
+    # خروجی زنده روی صفحه (نه فقط در لاگ) — تا دلیل شکست معلوم باشد
+    ./scripts/install-tsfm.sh "$m" 2>&1 | tee -a "$LOG"
+    if [ "${PIPESTATUS[0]}" != "0" ]; then
+      echo "   ⚠ $m نصب نشد — رد می‌شوم. دلیل (سه خط آخر):"
+      tail -n 3 "$LOG" | sed 's/^/     /'
+      continue
+    fi
+    read -r PKG WTS <<<"$(state "$m")"
+  fi
+  if [ "$PKG" = "0" ]; then
+    echo "── $m: بسته نصب نیست — رد"
     continue
   fi
-  echo "══ نصب $m ═══════════════════════════════════════════════════════"
-  ./scripts/install-tsfm.sh "$m" >>"$LOG" 2>&1 || echo "   ⚠ نصب $m کامل نشد — رد می‌شوم"
+  if [ "$WTS" = "0" ]; then
+    echo "── $m: وزن‌ها نیامده — رد. یک‌بار:"
+    "$PY" -c "from tradeagent.tsfm import fetch_hint; print('   ' + fetch_hint('$m'))"
+    continue
+  fi
+  echo "── $m: آماده"
+  READY="$READY $m"
 done
 
+if [ -z "${READY// /}" ]; then
+  echo "هیچ مدلی آماده نشد. با ./scripts/studio.sh --tsfm-list وضعیت را ببین."
+  exit 1
+fi
+
 echo ""
-echo "══ سنجش همهٔ مدل‌های نصب‌شده روی $DATA ════════════════════════════"
+echo "══ سنجش${READY} روی $DATA ═════════════════════════════════════════"
 ./scripts/studio.sh --bench --data "$DATA" --predictor tsfm --tsfm all \
   --tsfm-horizons "$HORIZONS" 2>&1 | tee -a "$LOG"
 

@@ -97,6 +97,21 @@ def test_install_state_of_a_model_nobody_installed(tmp_path, monkeypatch) -> Non
     assert tsfm.has_weights("amazon/chronos-bolt-small") is True
 
 
+def test_missing_weights_raise_a_persian_hint_instead_of_hub_error(tmp_path,
+                                                                    monkeypatch) -> None:
+    """بدون وزن نباید سراغ hub برود (پروکسی SOCKS را نمی‌فهمد) — باید دستور دانلود بدهد."""
+    from tradeagent import tsfm
+
+    monkeypatch.setattr(tsfm, "MODEL_CACHE", tmp_path / "tsfm")
+    assert tsfm.missing_weights("chronos") == ["amazon/chronos-bolt-small"]
+    assert "fetch-tsfm-model.sh amazon/chronos-bolt-small" in tsfm.fetch_hint("chronos")
+    with pytest.raises(RuntimeError, match="روی دیسک نیست"):
+        tsfm.build_forecaster("chronos")
+    # کرونوس دو مخزن لازم دارد: مدل و توکنایزر
+    assert set(tsfm.missing_weights("kronos")) == {"NeoQuasar/Kronos-small",
+                                                   "NeoQuasar/Kronos-Tokenizer-base"}
+
+
 def test_unknown_backend_defaults_are_declared() -> None:
     assert BACKENDS["chronos"]["context"] > 0
     assert "install-tsfm.sh" in BACKENDS["chronos"]["install"]
