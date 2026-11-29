@@ -246,7 +246,8 @@ def gate_eval(candles: Sequence[Candle], move_preds: Sequence[dict[str, Any]], h
                 "net_bp": round(sum(trades), 1),
                 "per_trade_bp": round(mean, 2),
                 "se_bp": round(se, 2),
-                "t": round(mean / se, 2) if se else 0.0,
+                # اگر پراکندگی عملاً صفر است، t بی‌معنا می‌شود (نه بی‌نهایت)
+                "t": round(mean / se, 2) if se > 1e-6 else 0.0,
             }
     return out
 
