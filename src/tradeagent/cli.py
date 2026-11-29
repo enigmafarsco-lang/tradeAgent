@@ -473,6 +473,7 @@ def cmd_studio(cfg: Any, args: Any) -> int:
                     break
         if ok:
             note = getattr(advisor, "quota_note", "")
+            studio_tag = args.model or advisor.ollama_model
             print(f"  مدل: آماده است · {advisor.ollama_model} · سقف فراخوانی: {advisor.quota_label()}"
                   + (f" {note}" if note else "")
                   + f" · مهلت هر پاسخ {advisor.timeout:g} ثانیه · حداکثر {advisor.num_predict} توکن"
@@ -489,7 +490,9 @@ def cmd_studio(cfg: Any, args: Any) -> int:
     studio = Studio(root, symbol, out_dir, chat=chat, step_min=args.step_min,
                     horizon=args.horizon, flat_bp=args.flat_bp, min_conf=args.min_conf,
                     extra_dirs=logs, skip_frozen=not args.no_skip_frozen,
-                    report_dir=report_dir)
+                    report_dir=report_dir, use_cache=not args.fresh)
+    if chat is not None and getattr(args, "model", None):
+        studio.model_tag = args.model
     if args.rule == "trend" and chat is None:
         from .studio import trend_rule
 
@@ -517,6 +520,9 @@ def cmd_studio(cfg: Any, args: Any) -> int:
         print("  دکمه‌های «قدم بعد / ۵ قدم / تا آخر» ایجنت را جلو می‌برند.")
         print(f"  گزارش بازبینی: {url}/review.md  (دکمهٔ 📄 بالای چارت)")
         print(f"  گزارش: {report_dir / 'review.md'}  ·  برای پوش: ./scripts/review-push.sh")
+        cached = len(studio.cache)
+        if cached:
+            print(f"  کش مدل: {cached} پاسخ ذخیره‌شده (با --fresh نادیده گرفته می‌شود)")
         print("  " + "─" * 40)
         if not args.no_open:
             try:

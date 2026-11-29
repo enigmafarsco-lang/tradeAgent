@@ -26,6 +26,9 @@ from .util import LOG
 
 MINUTE = 60
 
+# با هر تغییر در پرامپت/پارسر این را بالا ببر: پاسخ‌های قدیمی نباید جای مدل را بگیرند
+CACHE_VERSION = 2
+
 PREDICT_PROMPT = """تو یک تحلیل‌گر روند طلا/شاخص هستی و فقط با اعداد روبه‌رویی.
 تصمیم: جهت حرکت از الان تا {horizon} کندل یک‌دقیقه‌ای بعد (یعنی حدود {horizon} دقیقه).
 
@@ -219,6 +222,7 @@ class Studio:
         extra_dirs: Sequence[Path] = (),
         skip_frozen: bool = True,
         report_dir: "Path | str | None" = None,
+        use_cache: bool = True,
     ) -> None:
         self.root = Path(root)
         self.symbol = symbol
@@ -236,7 +240,8 @@ class Studio:
         self.data_stats: dict[str, Any] = {}
         self.skip_frozen = skip_frozen
         self.frozen_skipped = 0
-        self.cache: dict[str, Any] = self._load_cache()
+        self.model_tag = "ollama"      # نام مدل؛ پاسخ مدل الف برای مدل ب قابل استفاده نیست
+        self.cache: dict[str, Any] = self._load_cache() if use_cache else {}
         self.candles: list[Candle] = []
         self.preds: list[Prediction] = []
         self.failures = 0
@@ -261,15 +266,24 @@ class Studio:
     def _load_cache(self) -> dict[str, Any]:
         try:
             data = json.loads(self._cache_path().read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else {}
         except (OSError, ValueError):
             return {}
+        if not isinstance(data, dict):
+            return {}
+        # کش نسخهٔ قدیمی = پاسخ‌های پرامپت/پارسر قبلی؛ همان چیزی که یک اجرا را «همه cache» کرد
+        if data.get("v") != CACHE_VERSION:
+            LOG.info("کش مدل قدیمی بود (نسخهٔ %s)؛ نادیده گرفته شد", data.get("v"))
+            return {}
+        items = data.get("items")
+        return items if isinstance(items, dict) else {}
 
     def _save_cache(self) -> None:
         if self.cache:
             try:
                 self.out.mkdir(parents=True, exist_ok=True)
-                self._cache_path().write_text(json.dumps(self.cache, ensure_ascii=False), encoding="utf-8")
+                self._cache_path().write_text(
+                    json.dumps({"v": CACHE_VERSION, "items": self.cache}, ensure_ascii=False),
+                    encoding="utf-8")
             except OSError:
                 pass
 
@@ -287,7 +301,8 @@ class Studio:
     def predict(self, i: int) -> dict[str, Any]:
         digest = _digest(self.candles, i, self.window)
         key = hashlib.sha1(
-            (json.dumps(digest, sort_keys=True, ensure_ascii=False) + f"|{self.horizon}").encode()
+            (json.dumps(digest, sort_keys=True, ensure_ascii=False)
+             + f"|{self.horizon}|v{CACHE_VERSION}|{self.model_tag}").encode()
         ).hexdigest()
         if key in self.cache:
             out = dict(self.cache[key])
@@ -389,6 +404,8 @@ class Studio:
             "model_down": self.model_down,
             "quota_hits": self.quota_hits,
             "quota_error": self.quota_error,
+            "by_source_cache": sum(1 for p in self.preds if p.source == "cache"),
+            "by_source_ollama": sum(1 for p in self.preds if p.source == "ollama"),
             "last_error": self.last_error,
         }
 
@@ -616,6 +633,20 @@ class Studio:
             ],
         }
 
+    @staticmethod
+    def _source_line(by_source: dict[str, Any]) -> str:
+        """چه کسی تصمیم گرفت: مدل در همین اجرا، کشِ اجرای قبل، یا قاعده.
+
+        گزارش وقتی همه‌اش «cache» باشد، دربارهٔ مدل هیچ نمی‌گوید — باید در خط اول پیدایش کرد.
+        """
+        if not by_source:
+            return "—"
+        parts = [f"{k} {v['n']}" for k, v in sorted(by_source.items(), key=lambda kv: -kv[1]["n"])]
+        text = " · ".join(parts)
+        if by_source.get("cache", {}).get("n", 0) > 0:
+            text += "  ← تصمیم‌های cache از اجرای قبلی آمده‌اند؛ برای آزمون مدل با --fresh اجرا کن"
+        return text
+
     def review_markdown(self) -> str:
         r = self.review()
         d, st, tot, tr = r["data"], r["settings"], r["totals"], r["trades"]
@@ -635,6 +666,7 @@ class Studio:
             "",
             "## نتیجه",
             f"- تصمیم: {tot['decisions']} · سنجیده: {tot['scored']} · دقت کل: **{tot['hit_pct']}%**",
+            f"- منبع تصمیم‌ها: {self._source_line(r['by_source'])}",
             f"- فقط جهت‌دار (up/down): {tot['directional']} تصمیم · دقت: **{tot['directional_hit_pct']}%**",
             f"- میانگین حرکت واقعی بعد از افق: {tot['avg_actual_bp']:+.2f}bp · خطای مدل: {tot['model_errors']}",
             f"- دقیقه‌های مرده که رد شدند (بازار بسته): {tot.get('frozen_skipped', 0)}",
@@ -1010,6 +1042,11 @@ function render(force){
       alert.style.background='#92400e';
       alert.innerHTML='⏳ سقف فراخوانی مدل در ساعت پر شده ('+(s.quota_hits)+' بار) — تصمیم‌ها با قاعده گرفته می‌شوند. '+
         'برداشتن سقف: <code>./scripts/studio.sh --serve --max-calls-per-hour 0</code>';
+    } else if((s.by_source_cache||0) > 0 && (s.predictions||0) > 0 && (s.by_source_ollama||0) === 0){
+      alert.style.display='block';
+      alert.style.background='#92400e';
+      alert.innerHTML='🗄 این تصمیم‌ها از کشِ اجرای قبل آمده‌اند (مدل در این اجرا صدا زده نشد). '+
+        'برای آزمون واقعی مدل: <code>./scripts/studio.sh --serve --fresh</code>';
     } else if(!th) { alert.style.display='none'; }
   }
   document.getElementById('cards').innerHTML=cards.map(([k,v])=>`<div class="card"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('');

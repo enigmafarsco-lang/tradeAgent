@@ -495,3 +495,34 @@ def test_low_confidence_from_the_model_is_treated_as_flat() -> None:
     assert out["direction"] == "flat"
     confident = _parse_reply('{"direction":"down","strength":0.4,"confidence":0.72,"reason":"شتاب منفی"}', 3)
     assert confident["direction"] == "down"
+
+
+def test_an_old_cache_cannot_answer_for_the_model(tmp_path) -> None:
+    """اجرای کاربر همه «cache» شد چون کشِ نسخهٔ قبلی پرامپت/پارسر را سرو می‌کرد."""
+    import json as _json
+
+    logs = make_logs(tmp_path)
+    out = tmp_path / "st"
+    out.mkdir()
+    (out / "llm_cache.json").write_text(_json.dumps({
+        "v": 1, "items": {"deadbeef": {"direction": "down", "confidence": 0.3, "reason": "قدیمی"}}}),
+        encoding="utf-8")
+    studio = Studio(logs, "XAUUSD_i", out, chat=None, flat_bp=0.0)
+    assert studio.cache == {}          # کش قدیمی دور ریخته شد
+
+
+def test_fresh_run_ignores_the_cache(tmp_path) -> None:
+    logs = make_logs(tmp_path)
+    out = tmp_path / "st"
+    out.mkdir()
+    (out / "llm_cache.json").write_text('{"v": 2, "items": {"k": {"direction": "up"}}}', encoding="utf-8")
+    assert Studio(logs, "XAUUSD_i", out, chat=None, flat_bp=0.0).cache      # عادی: کش می‌خواند
+    assert Studio(logs, "XAUUSD_i", out, chat=None, flat_bp=0.0, use_cache=False).cache == {}
+
+
+def test_a_run_that_only_read_the_cache_says_so(tmp_path) -> None:
+    logs = make_logs(tmp_path)
+    studio = Studio(logs, "XAUUSD_i", tmp_path / "st", chat=None, flat_bp=0.0)
+    studio.walk(limit=3)
+    md = studio.review_markdown()
+    assert "منبع تصمیم‌ها" in md
