@@ -79,6 +79,22 @@ def module_loaded() -> str:
     return " | ".join(r.split()[0] for r in rows) or "ماژول nvidia لود نشده"
 
 
+def driver_runtime() -> tuple[str, str]:
+    """(نسخهٔ ماژولِ لود‌شده، خط‌های مهم کرنل) — اختلاف نسخه یعنی فقط ری‌استارت لازم است."""
+    version = ""
+    try:
+        version = Path("/proc/driver/nvidia/version").read_text(encoding="utf-8").strip().splitlines()[0]
+    except (OSError, IndexError):
+        version = ""
+    log = _run(["journalctl", "-k", "-n", "600", "--no-pager"], timeout=10.0)
+    if "نصب نیست" in log or "No entries" in log:
+        log = _run(["dmesg"], timeout=8.0)
+    lines = [ln for ln in log.splitlines() if "nvidia" in ln.lower() or "nvrm" in ln.lower()]
+    interesting = [ln for ln in lines
+                   if any(k in ln.lower() for k in ("mismatch", "version", "fail", "error", "refused"))]
+    return version, "\n".join((interesting or lines)[-5:])
+
+
 def driver_hint() -> str:
     """دستور دقیق بعدی برای اینکه ۴۰۶۰ به ollama برسد."""
     bits: list[str] = []
@@ -122,6 +138,12 @@ def gpu_report() -> list[Probe]:
         probes.append(Probe("VRAM آزاد", free_gb >= 3.0, f"{free_gb} GB آزاد از {round(total / 1024.0, 1)} GB"))
     except (IndexError, ValueError):
         free_gb = 0.0
+
+    version, kern = driver_runtime()
+    probes.append(Probe("نسخهٔ ماژول لود‌شده (/proc/driver/nvidia)", bool(version),
+                        version or "نسخهٔ ماژول خوانده نشد"))
+    probes.append(Probe("لاگ کرنل دربارهٔ nvidia", not kern.lower().count("mismatch"),
+                        kern or "خط مرتبطی نبود"))
 
     logs = _run(["journalctl", "--user", "-u", "ollama", "-n", "200", "--no-pager"], timeout=8.0)
     if "No entries" in logs or "نصب نیست" in logs:
@@ -254,6 +276,16 @@ def _gpu_verdict(probes: list[Probe]) -> str:
                     "`sudo ubuntu-drivers autoinstall && sudo reboot`؛ بعد از بالا آمدن "
                     "`systemctl --user restart ollama` و `ollama ps` باید «100% GPU» بنویسد.")
         if has_bus:
+            ver = next((p for p in probes if p.name.startswith("نسخهٔ ماژول")), None)
+            kern = next((p for p in probes if p.name.startswith("لاگ کرنل")), None)
+            if kern and "mismatch" in kern.detail.lower():
+                return ("ماژول لود شده ولی نسخهٔ ماژول با کتابخانهٔ کاربر فاصله دارد (kernel: NVRM "
+                        "version mismatch). یک ری‌استارت تمامش می‌کند؛ بعدش "
+                        "`systemctl --user restart ollama` و `ollama ps`.")
+            if ver and ver.ok:
+                return (f"ماژول nvidia لود شده ({ver.detail}) ولی nvidia-smi جواب نمی‌دهد؛ یعنی کتابخانهٔ "
+                        "کاربر با ماژول هم‌نسخه نیست. یک ری‌استارت بزن؛ اگر بعد از ری‌استارت هم بود: "
+                        "`sudo ubuntu-drivers autoinstall`.")
             return ("کارت هست و ماژول لود شده ولی nvidia-smi جواب نمی‌دهد (نسخهٔ درایور/کتابخانه "
                     "نمی‌خواند). درایور را تازه کن: `sudo ubuntu-drivers autoinstall && sudo reboot`، "
                     "بعد `systemctl --user restart ollama`.")

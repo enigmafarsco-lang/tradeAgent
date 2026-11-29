@@ -176,3 +176,19 @@ def test_a_loaded_driver_with_a_broken_smi_suggests_reinstall() -> None:
     ]
     text = diag._gpu_verdict(probes)
     assert "ubuntu-drivers autoinstall" in text and "reboot" in text
+
+
+def test_a_version_mismatch_is_answered_with_a_reboot() -> None:
+    """modprobe موفق بود ولی smi مرده؛ کلاسیک‌ترین حالت بعد از آپدیت درایور."""
+    probes = [
+        diag.Probe("کارت NVIDIA (nvidia-smi)", False,
+                   "NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver."),
+        diag.Probe("کارت روی گذرگاه (lspci)", True, "VGA compatible controller: NVIDIA AD107M [RTX 4060]"),
+        diag.Probe("ماژول درایور (lsmod)", True, "nvidia | nvidia_uvm"),
+        diag.Probe("نسخهٔ ماژول لود‌شده (/proc/driver/nvidia)", True,
+                   "NVRM version: NVIDIA UNIX x86_64 Kernel Module  550.120"),
+        diag.Probe("لاگ کرنل دربارهٔ nvidia", False,
+                   "NVRM: API mismatch: the client has the version 550.54.14, but this kernel module has the version 550.120.0"),
+    ]
+    text = diag._gpu_verdict(probes)
+    assert "ری‌استارت" in text and "mismatch" in text
