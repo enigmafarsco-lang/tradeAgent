@@ -452,3 +452,36 @@ def test_logs_next_to_the_home_folder_are_found(tmp_path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
     found = discover_tick_dirs("XAUUSD_i")
     assert logs in found
+
+
+def test_chart_window_follows_the_cursor_not_the_tail(tmp_path) -> None:
+    """با ۳۰۰۰ کندل، تصمیمِ کندل ۳۰ بیرون از «۱۵۰۰ کندل آخر» می‌افتاد و چارت خالی می‌شد."""
+    from tradeagent.lab import Candle
+
+    logs = make_logs(tmp_path)
+    studio = Studio(logs, "XAUUSD_i", tmp_path / "st", chat=None, flat_bp=0.0)
+    base = 1_700_000_000
+    studio.candles = [Candle(t=base + 60 * i, open=100 + i * 0.1, high=100.2 + i * 0.1,
+                             low=99.8 + i * 0.1, close=100.1 + i * 0.1, ticks=20)
+                      for i in range(3000)]
+    studio._cursor = 30
+    state = studio.state()
+    assert state["candles_offset"] == 0
+    assert len(state["candles"]) == 1500
+    assert any(c["t"] == studio.candles[30].t for c in state["candles"])
+
+
+def test_chart_window_moves_with_a_late_cursor(tmp_path) -> None:
+    from tradeagent.lab import Candle
+
+    logs = make_logs(tmp_path)
+    studio = Studio(logs, "XAUUSD_i", tmp_path / "st", chat=None, flat_bp=0.0)
+    base = 1_700_000_000
+    studio.candles = [Candle(t=base + 60 * i, open=100 + i * 0.1, high=100.2 + i * 0.1,
+                             low=99.8 + i * 0.1, close=100.1 + i * 0.1, ticks=20)
+                      for i in range(3000)]
+    studio._cursor = 2600
+    state = studio.state()
+    start = state["candles_offset"]
+    assert start <= 2600 < start + len(state["candles"])
+    assert start > 0

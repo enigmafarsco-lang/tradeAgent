@@ -682,7 +682,19 @@ class Studio:
 
     def state(self) -> dict[str, Any]:
         candles = self.candles
+        # پنجرهٔ چارت باید حولِ «اکنون» باشد، نه ۱۵۰۰ کندل آخر: ایجنت از ابتدای داده راه می‌افتد،
+        # پس با برشِ دمی، تصمیم فعلی بیرون از پنجره می‌افتاد و چارت خالی/جابه‌جا می‌شد.
+        span = 1500
+        cur = self._cursor if self._cursor is not None else max(0, len(candles) - 1)
+        if len(candles) <= span:
+            lo, hi = 0, len(candles)
+        else:
+            lo = max(0, min(len(candles) - span, cur - int(span * 0.7)))
+            hi = min(len(candles), lo + span)
+        window = candles[lo:hi]
         return {
+            "candles_offset": lo,
+            "candles_total": len(candles),
             "symbol": self.symbol,
             "updated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "horizon": self.horizon,
@@ -690,11 +702,10 @@ class Studio:
             "stats": self.stats(),
             "candles": [{"t": c.t, "o": round(c.open, 3), "h": round(c.high, 3),
                          "l": round(c.low, 3), "c": round(c.close, 3), "n": c.ticks}
-                        for c in candles[-1500:]],
+                        for c in window],
             "preds": [asdict(p) for p in self.preds[-400:]],
             "trades": [asdict(t) for t in self.trades[-200:]],
             "trade_stats": self.trade_stats(),
-            "candles_total": len(candles),
             "coverage": self.coverage(),
             "cursor": self._cursor,
             "step_index": len(self.preds),
@@ -838,12 +849,14 @@ function draw(){
   const W=c.clientWidth,H=400,padL=8,padR=64,padT=10,padB=22;
   const all=state.candles;
   const idxOf={}; all.forEach((x,i)=>{idxOf[x.t]=i;});
-  // پنجره: تا تصمیم فعلی (یا آخر داده)
+  // cursor ایندکس مطلق در همهٔ کندل‌هاست؛ all فقط یک پنجره است → باید تبدیل شود
+  const off=state.candles_offset||0;
   const lastIdx=all.length-1;
-  // تصمیم فعلی حدود ۶۵٪ عرض بنشیند تا حرکت روی چارت دیده شود، نه پرش به انتها
-  const cur = (state.cursor!==null && state.cursor!==undefined)
+  const curAbs=(state.cursor!==null && state.cursor!==undefined)
     ? state.cursor
-    : ((state.step_index||0) > 0 ? lastIdx : 30);   // بعد از «از اول» چارت به آغاز داده برمی‌گردد
+    : off + lastIdx;
+  // تصمیم فعلی حدود ۶۵٪ عرض بنشیند تا حرکت روی چارت دیده شود، نه پرش به انتها
+  const cur=Math.max(0, Math.min(lastIdx, curAbs - off));
   let startI = Math.round(cur - WIN*0.65);
   startI = Math.max(0, Math.min(startI, Math.max(0, all.length-WIN-1)));
   const endI = Math.min(lastIdx, startI + WIN);
@@ -896,7 +909,7 @@ function draw(){
   });
   // نمودار آینده: مسیر پیش‌بینی‌شدهٔ افق بعد از کندلِ تصمیم فعلی
   if(lastPred){
-    const k0raw = (idxOf[lastPred.t]!==undefined ? idxOf[lastPred.t] : (state.cursor||cs.length-1)) - startI;
+    const k0raw = (idxOf[lastPred.t]!==undefined) ? idxOf[lastPred.t] - startI : cur;
     const k0 = Math.max(0, Math.min(k0raw, cs.length-1));
     const p0=y(cs[k0].c);
     const dir=lastPred.direction==='up'?1:lastPred.direction==='down'?-1:0;
@@ -913,8 +926,8 @@ function draw(){
                  Math.max(40, Math.min(W-70, xAt(kEnd)+4)), Math.max(14, y(cs[k0].c+dir*scale)-8));
   }
   // خط «اکنون»: کجای تاریخ ایستاده‌ایم
-  if(state.cursor!==null && state.cursor!==undefined && state.cursor<=lastIdx){
-    const k=state.cursor-startI;
+  if(cur>=0 && cur<=lastIdx){
+    const k=cur-startI;
     if(k>=0 && k<cs.length){
       ctx.strokeStyle='rgba(250,204,21,.55)'; ctx.setLineDash([2,4]); ctx.lineWidth=1;
       ctx.beginPath(); ctx.moveTo(xAt(k),padT); ctx.lineTo(xAt(k),H-padB); ctx.stroke(); ctx.setLineDash([]);
@@ -924,8 +937,11 @@ function draw(){
   }
   // محور زمان
   ctx.fillStyle='#8ba0c7'; ctx.textAlign='center'; ctx.font='11px system-ui';
-  [0, Math.floor(cs.length/2), cs.length-1].forEach(k=>{
-    const d=new Date(cs[k].t*1000); ctx.fillText(d.toISOString().slice(5,16).replace('T',' '), xAt(k), H-6);
+  [0, Math.floor(cs.length/2), cs.length-1].forEach((k,i)=>{
+    const iso=new Date(cs[k].t*1000).toISOString();
+    // HH:MM با علامت چپ‌به‌راست تا در متن فارسی وارونه نشود
+    const txt=(i===0 ? iso.slice(5,10)+' ' : '')+'\u202A'+iso.slice(11,16)+'\u202C';
+    ctx.fillText(txt, xAt(k), H-6);
   });
   draw._win = {startI, endI};
 }
