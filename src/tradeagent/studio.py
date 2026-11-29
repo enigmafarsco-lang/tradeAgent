@@ -107,6 +107,35 @@ def horizon_scan(candles: Sequence[Candle], horizons: Sequence[int] = (3, 5, 10,
     return rows
 
 
+def render_scoreboard(rows: Sequence[dict[str, Any]]) -> str:
+    """مقایسهٔ چند مدل روی همان کندل‌ها: دقت جهت‌دار با بازهٔ اطمینان، خالص، سهم خنثی، ثانیه/تصمیم."""
+    head = ("| مدل | تصمیم | جهت‌دار | دقت جهت‌دار | بازهٔ ۹۵٪ | خالص bp | برد معامله | خنثی | "
+            "ثانیه/تصمیم | وضعیت |")
+    sep = "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"
+    lines = [head, sep]
+    best = None
+    for row in rows:
+        r = row["review"]
+        sig = r["significance"]
+        tr = r["trades"]
+        secs = row.get("seconds_per_call")
+        status = "مدل" if row.get("ok") else f"بدون مدل: {str(row.get('why'))[:40]}"
+        lines.append(
+            f"| {row['model']} | {r['totals']['decisions']} | {sig['n']} | **{sig['hit_pct']}%** | "
+            f"{sig['ci_low_pct']}–{sig['ci_high_pct']}% | {tr['net_bp']:+.2f} | {tr['win_pct']}% | "
+            f"{r['flat']['share_pct']}% | {'—' if secs is None else round(secs, 1)} | {status} |"
+        )
+        if sig["n"] >= 20 and (best is None or sig["hit_pct"] > best[1]):
+            best = (row["model"], sig["hit_pct"])
+    lines.append("")
+    if best:
+        lines.append(f"بهترین دقت جهت‌دار: **{best[0]}** با {best[1]}% — "
+                     "قبل از هر نتیجه‌گیری، بازهٔ ۹۵٪ را ببین؛ اگر ۵۰٪ داخلش است، از شانس جدا نیست.")
+    else:
+        lines.append("هیچ مدلی تصمیم جهت‌دار کافی نداشت؛ اول با --limit بیشتر اجرا کن.")
+    return "\n".join(lines)
+
+
 def render_scan(rows: Sequence[dict[str, Any]], cost_bp: float) -> str:
     lines = [
         f"افق | نمونه | میانگین |حرکت| | صدک ۷۵ | سهم >{cost_bp * 2:g}bp | سود ممکن؟",
@@ -277,6 +306,8 @@ class Studio:
         self.trades: list[Trade] = []
         self.started = time.time()
         self.lock = threading.RLock()          # یک قدم در هر لحظه، حتی از دو جای مختلف
+        self.llm_seconds = 0.0
+        self.llm_calls = 0
         self.thinking_since: float | None = None
         self.thinking_i: int | None = None
 
@@ -344,6 +375,7 @@ class Studio:
                 {"role": "system", "content": "فقط JSON بده. همهٔ متن‌ها فارسی باشند."},
                 {"role": "user", "content": prompt},
             ]
+            started_llm = time.time()
             try:
                 reply = self.chat(messages, num_predict=160)
             except TypeError as exc:            # چتِ ساده که بودجه نمی‌فهمد
@@ -353,6 +385,8 @@ class Studio:
             parsed = _parse_reply(reply, self.horizon)
             if not parsed:
                 raise ValueError("پاسخ مدل JSON معتبر نبود")
+            self.llm_seconds += time.time() - started_llm
+            self.llm_calls += 1
             parsed["source"] = "ollama"
             self.cache[key] = {k: v for k, v in parsed.items() if k != "source"}
             self._fail_streak = 0

@@ -110,6 +110,8 @@ def build_parser() -> argparse.ArgumentParser:
                           help="فقط بگو با این هزینه کدام افق جای سود دارد (بدون تصمیم‌گیری)")
     p_studio.add_argument("--rule", choices=["momentum", "trend"], default="momentum",
                           help="قاعدهٔ جایگزین مدل: momentum (۵ دقیقه) یا trend (۵ و ۱۵ دقیقه هم‌جهت)")
+    p_studio.add_argument("--models", default=None,
+                          help="مقایسهٔ چند مدل با کاما: qwen2.5:7b-instruct,qwen2.5:3b-instruct")
     p_studio.add_argument("--fresh", action="store_true",
                           help="کشِ پاسخ مدل را نادیده بگیر؛ هر تصمیم تازه از مدل پرسیده شود")
     p_studio.add_argument("--timeout", type=float, default=None,
@@ -388,14 +390,8 @@ def cmd_studio(cfg: Any, args: Any) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     # var/ در .gitignore است؛ گزارش‌ها باید جایی بروند که `git status` ببیندشان —
     # ولی اجرای آزمایشی روی دادهٔ بیرون مخزن حق ندارد گزارش واقعی را بازنویسی کند
+    # همیشه همان‌جا که git می‌بیند (خودِ فایل‌ها gitignore شده‌اند تا ناخواسته کامیت نشوند)
     report_dir = cfg.root / "reports" / "studio"
-    if args.data:
-        try:
-            inside = Path(args.data).expanduser().resolve().is_relative_to(cfg.root.resolve())
-        except (OSError, AttributeError):
-            inside = False
-        if not inside:
-            report_dir = out_dir
 
     if getattr(args, "doctor", False):
         from .llm import LLMAdvisor
@@ -446,6 +442,44 @@ def cmd_studio(cfg: Any, args: Any) -> int:
         else:
             print(f"  هیچ افقی تا {rows[-1]['horizon']} کندل میانگین حرکتش از ۲ برابر هزینه "
                   f"({args.cost_bp * 2:g}bp) بیشتر نیست؛ با این هزینه معامله معنا ندارد.")
+        return 0
+
+    models = [m.strip() for m in (getattr(args, "models", None) or "").split(",") if m.strip()]
+    if models:
+        from .llm import LLMAdvisor
+        from .studio import render_scoreboard
+
+        cfg.set("llm.provider", "ollama")
+        report_dir.mkdir(parents=True, exist_ok=True)
+        rows: list[dict[str, Any]] = []
+        for name in models:
+            cfg.set("llm.ollama_model", name)
+            advisor = LLMAdvisor(cfg, cfg.state_dir / "llm_calls.json")
+            ok, why = advisor.preflight()
+            print(f"  ─ {name}: " + ("آماده" if ok else f"جواب نداد ({why[:60]})"), flush=True)
+            tag = name.replace(":", "-").replace("/", "-")
+            one = Studio(root, symbol, cfg.state_dir / "bench" / tag,
+                         chat=(lambda msgs, np=None, a=advisor: a.chat(msgs, np)) if ok else None,
+                         step_min=args.step_min, horizon=args.horizon, flat_bp=args.flat_bp,
+                         min_conf=args.min_conf, extra_dirs=logs,
+                         skip_frozen=not args.no_skip_frozen, use_cache=not args.fresh)
+            one.model_tag = name
+            made = one.walk(limit=args.limit)
+            rv = one.review()
+            print(f"    تصمیم: {rv['totals']['decisions']} · جهتی: {rv['significance']['n']} · "
+                  f"دقت جهت‌دار: {rv['significance']['hit_pct']}% · "
+                  f"خالص: {rv['trades']['net_bp']:+.1f}bp", flush=True)
+            rows.append({
+                "model": name, "ok": ok, "why": why, "review": one.review(),
+                "seconds_per_call": round(one.llm_seconds / one.llm_calls, 1) if one.llm_calls else None,
+            })
+        table = render_scoreboard(rows)
+        (report_dir / "scoreboard.md").write_text(
+            f"# مقایسهٔ مدل‌ها — {symbol}\n\n{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}\n\n"
+            f"- داده: {len(logs) and logs[0] or root} · افق {args.horizon} کندل · گام {args.step_min} دقیقه "
+            f"· حداکثر {args.limit or 'همه'} تصمیم\n\n{table}\n", encoding="utf-8")
+        print("  " + table.replace("\n", "\n  "))
+        print(f"  فایل: {report_dir / 'scoreboard.md'}  ·  برای پوش: ./scripts/review-push.sh")
         return 0
 
     chat = None

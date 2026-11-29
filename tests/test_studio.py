@@ -527,3 +527,27 @@ def test_a_run_that_only_read_the_cache_says_so(tmp_path) -> None:
     studio.walk(limit=3)
     md = studio.review_markdown()
     assert "منبع تصمیم‌ها" in md
+
+
+def test_scoreboard_compares_models_and_warns_about_noise() -> None:
+    from tradeagent.studio import render_scoreboard
+
+    def review(n, hits, net, flat_share, ok=True):
+        return {
+            "significance": {"n": n, "hits": hits, "hit_pct": round(100.0 * hits / n, 1) if n else 0.0,
+                             "ci_low_pct": 45.0, "ci_high_pct": 70.0, "p_value": 0.2,
+                             "significant": False, "enough_samples": n >= 30},
+            "totals": {"decisions": 300},
+            "trades": {"net_bp": net, "win_pct": 52.0},
+            "flat": {"share_pct": flat_share},
+        }
+
+    text = render_scoreboard([
+        {"model": "qwen2.5:7b-instruct", "ok": True, "why": "ok", "review": review(60, 36, -20.0, 80.0),
+         "seconds_per_call": 2.4},
+        {"model": "qwen2.5:3b-instruct", "ok": True, "why": "ok", "review": review(0, 0, 0.0, 100.0),
+         "seconds_per_call": 0.9},
+    ])
+    assert "qwen2.5:7b-instruct" in text and "60.0%" in text
+    assert "بازهٔ ۹۵٪" in text
+    assert "بهترین دقت" in text
