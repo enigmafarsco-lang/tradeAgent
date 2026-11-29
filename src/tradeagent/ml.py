@@ -140,6 +140,7 @@ def predict_map(candles: Sequence[Candle], horizon: int, *, margin: float = 0.02
         move = round((exit_px / entry - 1.0) * 1e4, 1) if exit_px else 0.0
         conf = round(min(0.99, abs(p["p_up"] - 0.5) * 2), 2)
         table[i] = {
+            "p_up": p["p_up"],
             "direction": p["direction"],
             "confidence": conf,
             "strength": conf,

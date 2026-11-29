@@ -551,3 +551,47 @@ def test_scoreboard_compares_models_and_warns_about_noise() -> None:
     assert "qwen2.5:7b-instruct" in text and "60.0%" in text
     assert "بازهٔ ۹۵٪" in text
     assert "بهترین دقت" in text
+
+
+def test_binomial_p_survives_thousands_of_decisions() -> None:
+    """روی ۱۰۲۹ تصمیم، comb() از float بیرون می‌زد و کل صفحهٔ گزارش ۵۰۰ می‌داد."""
+    from tradeagent.studio import binom_p_greater
+
+    assert 0.4 < binom_p_greater(515, 1029) < 0.6      # دقیقاً نصف → حدود ۰.۵
+    assert binom_p_greater(2600, 5000) < 0.01           # ۵۲٪ با ۵۰۰۰ نمونه معنادار
+    assert binom_p_greater(0, 0) == 1.0
+
+
+def test_review_states_whether_the_model_beats_always_up(tmp_path) -> None:
+    from tradeagent.studio import Prediction
+
+    logs = make_logs(tmp_path)
+    studio = Studio(logs, "XAUUSD_i", tmp_path / "st", chat=None, flat_bp=0.0, horizon=2)
+    studio.ensure_data()
+    for i in range(30, 60):
+        nxt = studio.candles[i + 2].close
+        arrow = "up" if nxt > studio.candles[i].close else "down"
+        studio.preds.append(Prediction(i=i, t=studio.candles[i].t, entry=studio.candles[i].close,
+                                       direction=arrow, strength=0.6, confidence=0.7,
+                                       reason="t", source="ml",
+                                       actual_bp=round((nxt / studio.candles[i].close - 1) * 1e4, 2),
+                                       hit=1))
+    md = studio.review_markdown()
+    assert "در برابر «همیشه بالا»" in md
+
+
+def test_hybrid_mode_shows_the_learner_to_the_language_model(tmp_path) -> None:
+    """ایجنت زبانی باید احتمال مدل یادگیرنده را ببیند و بتواند ردش کند."""
+    seen: dict[str, str] = {}
+
+    def chat(messages, num_predict=None):  # noqa: ANN001, ANN202
+        seen["prompt"] = messages[-1]["content"]
+        return '{"direction":"down","strength":0.5,"confidence":0.7,"reason":"رد پیشنهاد"}'
+
+    logs = make_logs(tmp_path)
+    studio = Studio(logs, "XAUUSD_i", tmp_path / "st", chat=chat, flat_bp=0.0, horizon=2)
+    studio.ensure_data()
+    studio.ml_hint = {studio.window - 1: {"p_up": 0.63, "direction": "up"}}
+    out = studio.predict(studio.window - 1)
+    assert '"ml"' in seen["prompt"] and "0.63" in seen["prompt"]
+    assert out["direction"] == "down" and out["source"] == "ollama"

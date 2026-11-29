@@ -110,8 +110,9 @@ def build_parser() -> argparse.ArgumentParser:
                           help="فقط بگو با این هزینه کدام افق جای سود دارد (بدون تصمیم‌گیری)")
     p_studio.add_argument("--rule", choices=["momentum", "trend"], default="momentum",
                           help="قاعدهٔ جایگزین مدل: momentum (۵ دقیقه) یا trend (۵ و ۱۵ دقیقه هم‌جهت)")
-    p_studio.add_argument("--predictor", choices=["llm", "ml", "rule"], default="llm",
-                          help="چه کسی تصمیم بگیرد: مدل زبانی، مدل یادگیرندهٔ محلی، یا قاعده")
+    p_studio.add_argument("--predictor", choices=["llm", "ml", "hybrid", "rule"], default="llm",
+                          help="چه کسی تصمیم بگیرد: مدل زبانی، مدل یادگیرنده، ترکیبی (یادگیرنده به "
+                               "عنوان مشاور ایجنت)، یا قاعده")
     p_studio.add_argument("--bench", action="store_true",
                           help="بدون مدل زبانی: افق ۱ تا ۳ را با مدل یادگیرنده و مبناها بسنج")
     p_studio.add_argument("--models", default=None,
@@ -512,7 +513,7 @@ def cmd_studio(cfg: Any, args: Any) -> int:
 
     predictor = getattr(args, "predictor", "llm")
     ml_table: dict[int, Any] | None = None
-    if predictor == "ml":
+    if predictor in ("ml", "hybrid"):
         from .ml import predict_map
 
         probe = Studio(root, symbol, out_dir, chat=None, step_min=args.step_min,
@@ -525,7 +526,11 @@ def cmd_studio(cfg: Any, args: Any) -> int:
         if not ml_table:
             print("  نمونهٔ کافی برای آموزش نبود (دست‌کم ~۳۵۰ کندل لازم است).")
             return 1
-        print(f"  پیش‌بینی برای {len(ml_table)} کندل آماده شد · منبع تصمیم‌ها: ml")
+        if predictor == "ml":
+            print(f"  پیش‌بینی برای {len(ml_table)} کندل آماده شد · منبع تصمیم‌ها: ml")
+        else:
+            print(f"  مشاور یادگیرنده برای {len(ml_table)} کندل آماده شد؛ ایجنت زبانی تصمیم نهایی را "
+                  "می‌گیرد (منبع: ollama).")
 
     chat = None
     if not args.no_llm and predictor != "ml":
@@ -578,7 +583,11 @@ def cmd_studio(cfg: Any, args: Any) -> int:
                     report_dir=report_dir, use_cache=not args.fresh)
     if chat is not None and getattr(args, "model", None):
         studio.model_tag = args.model
-    if ml_table is not None:
+    if ml_table is not None and predictor == "hybrid":
+        studio.ml_hint = {i: {"p_up": v.get("p_up"), "direction": v["direction"]}
+                          for i, v in ml_table.items()}
+
+    if ml_table is not None and predictor == "ml":
         def _ml(i: int) -> dict[str, Any]:
             hit = ml_table.get(i)
             if hit is None:

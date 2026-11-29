@@ -165,12 +165,24 @@ def wilson_interval(hits: int, n: int, z: float = 1.96) -> tuple[float, float]:
 
 
 def binom_p_greater(hits: int, n: int, p0: float = 0.5) -> float:
-    """احتمال اینکه با شانسِ p0 دست‌کم این‌قدر برد بیاید (تک‌دامنه) — «واقعاً بهتر از سکه است؟»"""
+    """احتمال اینکه با شانسِ p0 دست‌کم این‌قدر برد بیاید (تک‌دامنه) — «واقعاً بهتر از سکه است؟»
+
+    برای n بزرگ، comb(n,k) از محدودهٔ float بیرون می‌زند (OverflowError روی ۱۰۲۹ تصمیم!)،
+    پس همه‌چیز در لگاریتم حساب می‌شود.
+    """
     if n <= 0:
         return 1.0
-    from math import comb
+    from math import exp, lgamma, log
 
-    tail = sum(comb(n, k) * (p0 ** k) * ((1 - p0) ** (n - k)) for k in range(hits, n + 1))
+    if p0 <= 0.0:
+        return 0.0
+    if p0 >= 1.0:
+        return 1.0 if hits <= n else 0.0
+    lp, lq = log(p0), log(1.0 - p0)
+    tail = 0.0
+    for k in range(max(0, hits), n + 1):
+        log_pmf = lgamma(n + 1) - lgamma(k + 1) - lgamma(n - k + 1) + k * lp + (n - k) * lq
+        tail += exp(log_pmf)
     return min(1.0, max(0.0, tail))
 
 
@@ -294,6 +306,8 @@ class Studio:
         self.rule_source = "rule"
         # از کجا شروع کند (مدل یادگیرنده فقط بعد از آموزش حرفی برای گفتن دارد)
         self.start_index: int | None = None
+        # پیشنهاد مدل یادگیرنده که به ایجنت زبانی نشان داده می‌شود (حالت hybrid)
+        self.ml_hint: dict[int, dict[str, Any]] = {}
         self.cache: dict[str, Any] = self._load_cache() if use_cache else {}
         self.candles: list[Candle] = []
         self.preds: list[Prediction] = []
@@ -355,6 +369,10 @@ class Studio:
 
     def predict(self, i: int) -> dict[str, Any]:
         digest = _digest(self.candles, i, self.window)
+        hint = self.ml_hint.get(i)
+        if hint:
+            digest["ml"] = {"p_up": hint.get("p_up"), "d": hint.get("direction"),
+                            "note": "پیشنهاد مدل یادگیرنده روی همین ویژگی‌ها؛ می‌توانی ردش کنی"}
         key = hashlib.sha1(
             (json.dumps(digest, sort_keys=True, ensure_ascii=False)
              + f"|{self.horizon}|v{CACHE_VERSION}|{self.model_tag}").encode()
@@ -702,6 +720,26 @@ class Studio:
             ],
         }
 
+    def _up_baseline_pct(self, _n: int = 0) -> float:
+        scored = [p for p in self.preds if p.hit is not None and p.actual_bp is not None
+                  and p.direction != "flat"]
+        if not scored:
+            return 0.0
+        ups = sum(1 for p in scored if (p.actual_bp or 0) > 0)
+        return round(100.0 * ups / len(scored), 1)
+
+    def _edge_verdict(self, sig: dict[str, Any]) -> str:
+        """آیا مدل از «همیشه بالا» جلوتر است؟ اختلاف و بازهٔ اطمینان، نه شعار."""
+        base = self._up_baseline_pct()
+        if not sig.get("n"):
+            return "—"
+        diff = sig["hit_pct"] - base
+        if sig["ci_low_pct"] > base:
+            return f"**لبه دارد** (+{diff:.1f} واحد، کل بازهٔ اطمینان بالای مبناست)"
+        if sig["ci_high_pct"] < base:
+            return f"**بدتر از مبنا** ({diff:+.1f} واحد)"
+        return f"از مبنا قابل تفکیک نیست ({diff:+.1f} واحد)"
+
     def _significance(self, directional: list[Any]) -> dict[str, Any]:
         """۳۲ تصمیم درست یعنی چه؟ بازهٔ اطمینان و p تا عدد را بزرگ‌تر از واقعیت نخوانیم."""
         n = len(directional)
@@ -756,10 +794,13 @@ class Studio:
             f"· خنثی: {r['flat']['n']} ({r['flat']['share_pct']}%)",
             f"- منبع تصمیم‌ها: {self._source_line(r['by_source'])}",
             f"- **دقت جهت‌دار: {sig['hit_pct']}%** ({sig['hits']}/{sig['n']}) · بازهٔ ۹۵٪: "
-            f"{sig['ci_low_pct']}–{sig['ci_high_pct']}% · p در برابر سکه: {sig['p_value']} → "
+            f"{sig['ci_low_pct']}–{sig['ci_high_pct']}% · p در برابر سکه: "
+            f"{'<0.001' if sig['p_value'] < 0.001 else sig['p_value']} → "
             + ("از شانس جدا است" if sig["significant"] else
                ("با این تعداد تصمیم، از شانس جدا نیست" if sig["enough_samples"]
                 else "تعداد تصمیم جهت‌دار برای هر قضاوتی کم است")),
+            f"- در برابر «همیشه بالا» ({self._up_baseline_pct(sig.get('n', 0))}% روی همین کندل‌ها): "
+            + self._edge_verdict(sig),
             f"- «خنثی» یعنی دست نگه داشتن، نه پیش‌بینی جهت؛ در {r['flat']['quiet_hit_pct']}% این دقیقه‌ها "
             f"حرکت زیر آستانهٔ {st['flat_bp']}bp ماند",
             f"- میانگین حرکت واقعی بعد از افق: {tot['avg_actual_bp']:+.2f}bp · خطای مدل: {tot['model_errors']}",
