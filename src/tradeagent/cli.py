@@ -380,8 +380,16 @@ def cmd_studio(cfg: Any, args: Any) -> int:
     root = Path(args.data).expanduser() if args.data else Path("").resolve()
     out_dir = cfg.path(args.out, args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
-    # var/ در .gitignore است؛ گزارش‌ها باید جایی بروند که `git status` ببیندشان
+    # var/ در .gitignore است؛ گزارش‌ها باید جایی بروند که `git status` ببیندشان —
+    # ولی اجرای آزمایشی روی دادهٔ بیرون مخزن حق ندارد گزارش واقعی را بازنویسی کند
     report_dir = cfg.root / "reports" / "studio"
+    if args.data:
+        try:
+            inside = Path(args.data).expanduser().resolve().is_relative_to(cfg.root.resolve())
+        except (OSError, AttributeError):
+            inside = False
+        if not inside:
+            report_dir = out_dir
 
     if getattr(args, "doctor", False):
         from .llm import LLMAdvisor

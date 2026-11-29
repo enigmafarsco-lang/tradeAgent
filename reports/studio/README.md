@@ -6,7 +6,8 @@
 - `review.csv` — هر تصمیم در یک خط
 - `review.json` — همان داده برای پردازش
 
-`var/` در `.gitignore` است، پس گزارش‌ها عمداً اینجا نوشته می‌شوند تا `git status` ببیندشان:
+`var/` در `.gitignore` است، پس گزارش‌ها عمداً اینجا نوشته می‌شوند. خودِ فایل‌های گزارش هم
+در `.gitignore` هستند تا اجرای آزمایشی ناخواسته کامیتشان نکند؛ پوش فقط با اسکریپت:
 
 ```bash
 git add reports/studio && git commit -m "review: $(date -u +%FT%TZ)" && git push

@@ -8,7 +8,7 @@ if [ ! -f reports/studio/review.md ]; then
   exit 1
 fi
 
-git add -A reports/studio
+git add -f reports/studio/review.md reports/studio/review.csv reports/studio/review.json
 if git diff --cached --quiet; then
   echo "گزارش از آخرین پوش تغییری نکرده."
   exit 0

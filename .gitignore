@@ -20,6 +20,9 @@ configs/local.toml
 # کلون انتشار گزارش‌ها (جدا از ریپوی کد)
 publish/
 
+# گزارش‌های تولیدشده؛ فقط با ./scripts/review-push.sh (add -f) پوش می‌شوند
+reports/studio/review.*
+
 # فایل‌های ویندوزی/واین
 *.ex5
 *.ex4
