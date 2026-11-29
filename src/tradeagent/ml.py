@@ -225,22 +225,28 @@ def gate_eval(candles: Sequence[Candle], move_preds: Sequence[dict[str, Any]], h
     for name in STRATEGIES:
         for zone, indices in (("gate", [p["i"] for p in move_preds if p["i"] in sel]),
                               ("all", [p["i"] for p in move_preds])):
-            net = 0.0
+            trades: list[float] = []
             hits = 0
-            n = 0
             for i in indices:
                 if i + horizon >= len(candles):
                     continue
                 move = (candles[i + horizon].close / candles[i].close - 1.0) * 1e4
                 side = _side(candles, i, name)
-                n += 1
                 hits += int(side * move > 0)
-                net += side * move - cost_bp
+                trades.append(side * move - cost_bp)
+            n = len(trades)
+            mean = sum(trades) / n if n else 0.0
+            se = 0.0
+            if n > 1:
+                var = sum((t - mean) ** 2 for t in trades) / (n - 1)
+                se = math.sqrt(var / n)
             out["rows"][f"{name}_{zone}"] = {
                 "strategy": name, "zone": zone, "n": n,
                 "hit_pct": round(100 * hits / n, 1) if n else 0.0,
-                "net_bp": round(net, 1),
-                "per_trade_bp": round(net / n, 2) if n else 0.0,
+                "net_bp": round(sum(trades), 1),
+                "per_trade_bp": round(mean, 2),
+                "se_bp": round(se, 2),
+                "t": round(mean / se, 2) if se else 0.0,
             }
     return out
 

@@ -170,4 +170,5 @@ def test_gate_eval_compares_inside_and_outside_the_volatility_gate() -> None:
     assert gate["n"] == 10 and allm["n"] == 38
     assert gate["hit_pct"] == 100.0
     assert abs(gate["per_trade_bp"] - 4.0) < 0.05   # ۵bp حرکت منهای ۱bp هزینه
+    assert gate["se_bp"] == 0.0 and gate["t"] == 0.0   # همهٔ معامله‌ها دقیقاً یک اندازه‌اند
     assert out["rows"]["revert5_gate"]["per_trade_bp"] < 0

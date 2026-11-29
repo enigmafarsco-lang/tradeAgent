@@ -516,10 +516,29 @@ def cmd_studio(cfg: Any, args: Any) -> int:
                 g = ge["rows"][f"{name}_gate"]
                 a = ge["rows"][f"{name}_all"]
                 print(f"  | {h} | {STRATEGIES[name]} | {g['n']} / {g['hit_pct']}% / "
-                      f"{g['per_trade_bp']:+.2f}bp | {a['n']} / {a['hit_pct']}% / "
-                      f"{a['per_trade_bp']:+.2f}bp |")
-        print("  «خالص هر معامله» منهای هزینهٔ ۱bp است؛ اگر داخل گیت مثبت نشد، سیگنال بزرگی "
-              "قابل معامله نیست.")
+                      f"{g['per_trade_bp']:+.2f}±{g['se_bp']:.2f}bp | {a['n']} / {a['hit_pct']}% / "
+                      f"{a['per_trade_bp']:+.2f}±{a['se_bp']:.2f}bp |")
+        print("  «خالص هر معامله» منهای هزینهٔ ۱bp است؛ ± خطای معیار است. |t| زیر ۲ یعنی همان "
+              "مثبت هم می‌تواند شانس باشد.")
+        print("")
+
+        # آیا آن سلولِ مثبت با آستانهٔ سخت‌گیرانه‌تر/آسان‌تر هم می‌ماند؟
+        print(f"  پایداری: قاعدهٔ ۵ دقیقه داخل گیت، افق {args.horizon}، با آستانه‌های مختلف")
+        print("  | آستانهٔ p | تعداد | دقت | خالص هر معامله | t | حکم |")
+        print("  | --- | --- | --- | --- | --- | --- |")
+        for thr in (0.50, 0.55, 0.60, 0.65, 0.70):
+            ge = None
+            for h, mv in gates:
+                if h == args.horizon:
+                    ge = gate_eval(cands, mv["preds"], h, threshold=thr, cost_bp=args.cost_bp)
+            if ge is None:
+                ge = gate_eval(cands, gates[0][1]["preds"], gates[0][0], threshold=thr,
+                               cost_bp=args.cost_bp)
+            row = ge["rows"]["momentum5_gate"]
+            verdict = ("قابل اتکا" if row["t"] >= 2 else
+                       "نویز" if row["n"] < 30 else "ضعیف")
+            print(f"  | {thr:.2f} | {row['n']} | {row['hit_pct']}% | "
+                  f"{row['per_trade_bp']:+.2f}±{row['se_bp']:.2f}bp | {row['t']:+.2f} | {verdict} |")
         print(f"  اگر لیفت مثبت بود: ./scripts/studio.sh --serve --predictor ml --target move "
               f"--move-bp {args.move_bp:g} --move-p {args.move_p:g}")
         return 0
