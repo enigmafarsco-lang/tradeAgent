@@ -31,6 +31,9 @@ print(f"{1 if ok else 0} {0 if ok and missing_weights(sys.argv[1]) else 1}")
 PY
 }
 
+# اگر نصب قبلی پشتهٔ مشترک را شکسته باشد (numpy ۲ / scipy تازه)، اول ترمیم می‌کنیم
+./scripts/install-tsfm.sh repair 2>&1 | grep -E "✅|✗|⚠" || true
+
 READY=""
 for m in $MODELS; do
   read -r PKG WTS <<<"$(state "$m")"

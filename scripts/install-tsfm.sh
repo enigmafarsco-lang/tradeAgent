@@ -59,6 +59,38 @@ else:
     print("   ⚠ روی CPU هستیم؛ برای GPU درایور NVIDIA را چک کن (nvidia-smi).")
 PYEOF
 
+# venv با --system-site-packages ساخته می‌شود؛ اگر بسته‌ای numpy ۲ یا scipy تازه بیاورد،
+# chronos/transformers با «np.long» می‌ترکد. پس بعد از هر نصب، پشته را سر جایش برمی‌گردانیم.
+pin_stack() {
+  echo "── پین کردن پشتهٔ مشترک (تا نصب یک مدل، مدل قبلی را نشکند) ──────"
+  pip_install "numpy>=1.26.4,<2" "scipy>=1.11,<1.14" "pandas<3" \
+    "transformers<6,>=4.41" "huggingface_hub>=0.28" || true
+}
+
+verify_stack() {
+  echo "── آزمون سالم بودن همهٔ خانواده‌ها ──────────────────────────────"
+  "$PY" - <<'PYEOF'
+import importlib
+mods = [("chronos (chronos/chronos-base/chronos2)", "chronos"),
+        ("timesfm", "timesfm"),
+        ("moirai (uni2ts)", "uni2ts.model.moirai"),
+        ("moment (momentfm)", "momentfm")]
+bad = []
+for label, mod in mods:
+    try:
+        importlib.import_module(mod)
+        print(f"   ✅ {label}")
+    except Exception as exc:                       # noqa: BLE001
+        bad.append(f"{label}: {type(exc).__name__}: {exc}")
+        print(f"   ✗ {label} → {exc}")
+if bad:
+    print("   ⚠ یکی از مدل‌ها شکست؛ ./scripts/install-tsfm.sh repair را بزن.")
+    raise SystemExit(1)
+PYEOF
+}
+
+pin_stack
+
 # کدام بسته و کدام وزن‌ها؟ هر مدل جدا نصب و جدا سنجیده می‌شود.
 PIP_PKG=""
 WEIGHTS=""
@@ -71,15 +103,22 @@ case "$WHAT" in
   # این دو بسته نسخه‌های قدیمی numpy/transformers را زورکی پایین می‌آورند و مدل‌های
   # قبلی را می‌شکنند؛ پس بدون وابستگی نصب می‌شوند و وابستگی مشترک پایین‌تر پین می‌شود.
   moirai)       PIP_PKG="--no-deps uni2ts"
-                # jaxtyping 0.3 خودش jax می‌خواهد؛ بدون آن uni2ts اصلاً import نمی‌شود
-                PIP_EXTRA_PKGS="gluonts lightning jaxtyping einops hydra-core jax"
+                # jaxtyping خودش jax می‌خواهد؛ ولی jax تازه numpy 2 می‌کشد و
+                # chronos/transformers را می‌شکند. jax 0.4.30 با numpy 1.26 می‌سازد.
+                PIP_EXTRA_PKGS="gluonts lightning jaxtyping einops hydra-core jax>=0.4.26,<0.4.31"
                 WEIGHTS="Salesforce/moirai-1.0-R-small" ;;
   moment)       PIP_PKG="--no-deps momentfm";         WEIGHTS="AutonLab/MOMENT-1-large" ;;
   kronos)       CLONE_KRONOS=1; WEIGHTS="NeoQuasar/Kronos-small NeoQuasar/Kronos-Tokenizer-base" ;;
   both)         PIP_PKG="chronos-forecasting>=1.5"; WEIGHTS="amazon/chronos-bolt-small"
                 CLONE_KRONOS=1 ;;
-  *) echo "مدل ناشناخته: $WHAT"; echo "یکی از: chronos chronos-base chronos2 timesfm moirai moment kronos both"; exit 2 ;;
+  repair)       REPAIR=1 ;;
+  *) echo "مدل ناشناخته: $WHAT"; echo "یکی از: chronos chronos-base chronos2 timesfm moirai moment kronos both repair"; exit 2 ;;
 esac
+
+if [ "${REPAIR:-0}" = "1" ]; then
+  verify_stack || true
+  exit 0
+fi
 
 if [ -n "$PIP_PKG" ]; then
   echo "── نصب $PIP_PKG ─────────────────────────────────────────────────"
@@ -101,20 +140,6 @@ if [ "$CLONE_KRONOS" = "1" ]; then
   echo "   (KRONOS_PATH پیش‌فرض ~/Kronos است؛ اگر جای دیگری بردی ست کن)"
 fi
 
-# venv با --system-site-packages ساخته می‌شود، پس numpy تازه روی numpy 1.26 سیستم سوار
-# می‌شود و scipy سیستمی با «cannot import name 'Inf'» می‌ترکد. numpy 1.x را برمی‌گردانیم.
-echo "── پین کردن پشتهٔ مشترک (تا نصب یک مدل، مدل قبلی را نشکند) ──────"
-pip_install "numpy>=1.26.4,<2" "pandas<3" "transformers<6,>=4.41" "huggingface_hub>=0.28" || true
-
-NEED_FIX="$("$PY" - <<'PYEOF' 2>/dev/null || echo 1
-import numpy
-print(1 if int(numpy.__version__.split(".")[0]) >= 2 else 0)
-PYEOF
-)"
-if [ "$NEED_FIX" = "1" ]; then
-  echo "── برگرداندن numpy به ۱.x (سازگاری با scipy سیستمی) ─────────────"
-  pip_install "numpy<2" "pandas<3"
-fi
 
 if [ -n "$WEIGHTS" ]; then
   echo "── وزن‌های مدل (بدون hub، با curl تا پروکسی SOCKS هم کار کند) ────"
@@ -133,14 +158,12 @@ if [ -n "$WEIGHTS" ]; then
   done
 fi
 
-echo "── آزمون سالم بودن زنجیرهٔ واردات ───────────────────────────────"
 "$PY" - <<'PYEOF'
-import numpy, pandas, scipy  # noqa: F401
-import torch
-import chronos  # noqa: F401
+import numpy, pandas, scipy, torch
 print(f"   numpy {numpy.__version__} · pandas {pandas.__version__} · "
       f"scipy {scipy.__version__} · torch {torch.__version__}")
 PYEOF
+verify_stack
 
 echo "── آزمون: کارت، سرعت، یک پیش‌بینی واقعی ─────────────────────────"
 export PYTHONPATH="src${PYTHONPATH:+:$PYTHONPATH}"

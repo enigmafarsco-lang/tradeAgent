@@ -192,7 +192,7 @@ def installed(kind: str) -> tuple[bool, str]:
     try:
         __import__(module)
     except Exception as exc:                       # noqa: BLE001
-        return False, f"{module} نصب نیست ({type(exc).__name__})"
+        return False, f"import نشد: {type(exc).__name__}"
     return True, f"{module} نصب است"
 
 

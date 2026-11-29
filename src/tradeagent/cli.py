@@ -651,7 +651,7 @@ def cmd_studio(cfg: Any, args: Any) -> int:
                     continue
                 ok, why = installed(kind)
                 if not ok:
-                    print(f"  | {kind} | — | — | نصب نیست ({why}) | — | — | — | — |")
+                    print(f"  | {kind} | — | — | نصب نیست — {why} | — | — | — | — |")
                     continue
                 try:
                     forecaster = build_forecaster(kind, getattr(args, "tsfm_model", None),
