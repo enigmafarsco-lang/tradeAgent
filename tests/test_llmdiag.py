@@ -83,7 +83,7 @@ def test_verdict_notes_cpu_only_models() -> None:
 def test_gpu_verdict_when_the_card_is_invisible() -> None:
     probes = [diag.Probe("کارت NVIDIA (nvidia-smi)", False, "«nvidia-smi» نصب نیست")]
     text = diag._gpu_verdict(probes)
-    assert "درایور" in text and "100% GPU" in text
+    assert "کارت" in text and ("lspci" in text or "درایور" in text)
 
 
 def test_gpu_verdict_when_vram_is_too_small() -> None:
@@ -154,3 +154,25 @@ def test_doctor_reports_proxy_environment(monkeypatch) -> None:
     monkeypatch.setenv("http_proxy", "http://10.0.0.1:8080")
     probes = diag.diagnose_hosts(["http://127.0.0.1:1"], "m")   # پورت بسته: فقط ساختار را می‌سنجیم
     assert probes and not probes[0].ok
+
+
+def test_the_card_is_reported_even_when_the_driver_is_dead() -> None:
+    """کارت ۴۰۶۰ هست؛ nvidia-smi جواب نمی‌دهد — پیام باید همین را بگوید، نه «کارت نداری»."""
+    probes = [
+        diag.Probe("کارت NVIDIA (nvidia-smi)", False,
+                   "NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver."),
+        diag.Probe("کارت روی گذرگاه (lspci)", True, "VGA compatible controller: NVIDIA AD107M [RTX 4060]"),
+        diag.Probe("ماژول درایور (lsmod)", False, "ماژول nvidia لود نشده"),
+    ]
+    text = diag._gpu_verdict(probes)
+    assert "modprobe nvidia" in text and "restart ollama" in text
+
+
+def test_a_loaded_driver_with_a_broken_smi_suggests_reinstall() -> None:
+    probes = [
+        diag.Probe("کارت NVIDIA (nvidia-smi)", False, "failed to communicate"),
+        diag.Probe("کارت روی گذرگاه (lspci)", True, "NVIDIA GA104 [RTX 3060]"),
+        diag.Probe("ماژول درایور (lsmod)", True, "nvidia | nvidia_modeset"),
+    ]
+    text = diag._gpu_verdict(probes)
+    assert "ubuntu-drivers autoinstall" in text and "reboot" in text

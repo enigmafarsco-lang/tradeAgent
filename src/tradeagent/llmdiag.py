@@ -58,6 +58,42 @@ def _run(cmd: list[str], timeout: float = 8.0) -> str:
 
 
 
+def card_present() -> str:
+    """آیا اصلاً کارت NVIDIA روی گذرگاه هست؟ (مستقل از درایور)"""
+    for cmd in (["lspci"], ["lspci", "-nn"]):
+        out = _run(cmd, timeout=6.0)
+        if "نصب نیست" in out:
+            continue
+        rows = [line.split(": ", 1)[-1] for line in out.splitlines() if "nvidia" in line.lower()]
+        if rows:
+            return " | ".join(rows[:3])
+        return "کارت NVIDIA در lspci دیده نشد"
+    return "lspci نصب نیست"
+
+
+def module_loaded() -> str:
+    out = _run(["lsmod"], timeout=6.0)
+    if "نصب نیست" in out:
+        return "lsmod نصب نیست"
+    rows = [line for line in out.splitlines() if line.startswith("nvidia")]
+    return " | ".join(r.split()[0] for r in rows) or "ماژول nvidia لود نشده"
+
+
+def driver_hint() -> str:
+    """دستور دقیق بعدی برای اینکه ۴۰۶۰ به ollama برسد."""
+    bits: list[str] = []
+    kernel = _run(["uname", "-r"], timeout=4.0).strip()
+    dkms = _run(["dkms", "status"], timeout=8.0)
+    if "nvidia" in dkms.lower() and "installed" in dkms.lower():
+        kdm = [ln for ln in dkms.splitlines() if "nvidia" in ln.lower() and "installed" in ln.lower()]
+        if kernel and not any(kernel in ln for ln in kdm):
+            bits.append(f"درایور برای کرنل دیگری ساخته شده و کرنل فعلی {kernel} است → یک ری‌استارت")
+    sb = _run(["mokutil", "--sb-state"], timeout=4.0)
+    if "SecureBoot enabled" in sb:
+        bits.append("Secure Boot روشن است؛ امضای ماژول nvidia باید تأیید شود (mokutil --import)")
+    return " · ".join(bits)
+
+
 def gpu_report() -> list[Probe]:
     """کارت گرافیک: هست؟ درایور دیده می‌شود؟ VRAM چقدر آزاد است؟ ollama از CUDA استفاده کرد؟"""
     probes: list[Probe] = []
@@ -67,8 +103,14 @@ def gpu_report() -> list[Probe]:
     probes.append(Probe("کارت NVIDIA (nvidia-smi)", has_card, smi))
 
     if not has_card:
-        probes.append(Probe("درایور NVIDIA", False,
-                            "nvidia-smi نیست: درایور نصب/بالا نیست، پس ollama مجبور است روی CPU اجرا کند"))
+        card = card_present()
+        mod = module_loaded()
+        probes.append(Probe("کارت روی گذرگاه (lspci)", "nvidia" in card.lower(),
+                            card if card else "lspci نصب نیست"))
+        probes.append(Probe("ماژول درایور (lsmod)", "nvidia" in mod.lower(), mod))
+        hint = driver_hint()
+        if hint:
+            probes.append(Probe("نکتهٔ درایور", False, hint))
         return probes
 
     try:
@@ -203,8 +245,24 @@ def _gpu_verdict(probes: list[Probe]) -> str:
     vram = next((p for p in probes if p.name.startswith("VRAM")), None)
     on_gpu = next((p for p in probes if p.name.startswith("ollama از GPU")), None)
     if card and not card.ok:
-        return ("کارت NVIDIA به ollama نمی‌رسد (nvidia-smi جواب نمی‌دهد): درایور را نصب/به‌روز کن و "
-                "`systemctl --user restart ollama` بزن؛ بعد `ollama ps` باید «100% GPU» بنویسد.")
+        bus = next((p for p in probes if p.name.startswith("کارت روی گذرگاه")), None)
+        mod = next((p for p in probes if p.name.startswith("ماژول درایور")), None)
+        has_bus = bool(bus and bus.ok)
+        if has_bus and mod and not mod.ok:
+            return ("کارت روی گذرگاه هست ولی ماژول درایور لود نشده. به ترتیب: "
+                    "`sudo modprobe nvidia && nvidia-smi`؛ اگر خطا داد "
+                    "`sudo ubuntu-drivers autoinstall && sudo reboot`؛ بعد از بالا آمدن "
+                    "`systemctl --user restart ollama` و `ollama ps` باید «100% GPU» بنویسد.")
+        if has_bus:
+            return ("کارت هست و ماژول لود شده ولی nvidia-smi جواب نمی‌دهد (نسخهٔ درایور/کتابخانه "
+                    "نمی‌خواند). درایور را تازه کن: `sudo ubuntu-drivers autoinstall && sudo reboot`، "
+                    "بعد `systemctl --user restart ollama`.")
+        if bus is not None and "نصب نیست" in bus.detail:
+            return ("برای دیدن کارت، ابزار pciutils لازم است: `sudo apt install pciutils` و بعد "
+                    "`lspci | grep -i nvidia`؛ دیدن نام ۴۰۶۰ یعنی سخت‌افزار سالم است و مشکل فقط درایور است.")
+        return ("کارتی روی گذرگاه دیده نشد؛ اگر ۴۰۶۰ داری، در بایوس/پورت درست است؟ "
+                "`lspci | grep -i nvidia` را چک کن.")
+
     if card and card.ok and on_gpu and not on_gpu.ok:
         if vram and not vram.ok:
             return (f"کارت هست ولی VRAM آزاد کم است ({vram.detail})؛ مدل ۷b جا نمی‌شود. "
