@@ -110,6 +110,10 @@ def build_parser() -> argparse.ArgumentParser:
                           help="فقط بگو با این هزینه کدام افق جای سود دارد (بدون تصمیم‌گیری)")
     p_studio.add_argument("--rule", choices=["momentum", "trend"], default="momentum",
                           help="قاعدهٔ جایگزین مدل: momentum (۵ دقیقه) یا trend (۵ و ۱۵ دقیقه هم‌جهت)")
+    p_studio.add_argument("--predictor", choices=["llm", "ml", "rule"], default="llm",
+                          help="چه کسی تصمیم بگیرد: مدل زبانی، مدل یادگیرندهٔ محلی، یا قاعده")
+    p_studio.add_argument("--bench", action="store_true",
+                          help="بدون مدل زبانی: افق ۱ تا ۳ را با مدل یادگیرنده و مبناها بسنج")
     p_studio.add_argument("--models", default=None,
                           help="مقایسهٔ چند مدل با کاما: qwen2.5:7b-instruct,qwen2.5:3b-instruct")
     p_studio.add_argument("--fresh", action="store_true",
@@ -444,6 +448,30 @@ def cmd_studio(cfg: Any, args: Any) -> int:
                   f"({args.cost_bp * 2:g}bp) بیشتر نیست؛ با این هزینه معامله معنا ندارد.")
         return 0
 
+    if getattr(args, "bench", False):
+        from .ml import score, walk_forward
+        from .studio import Studio as _Studio
+
+        probe = _Studio(root, symbol, out_dir, chat=None, step_min=args.step_min,
+                        horizon=args.horizon, extra_dirs=logs, skip_frozen=not args.no_skip_frozen)
+        if not probe.ensure_data():
+            print("  داده کافی نیست.")
+            return 1
+        cands = probe.candles
+        print(f"  داده: {len(cands)} کندل M1 · آموزش راه‌رونده (هیچ نگاهی به آینده)")
+        print("  | افق | نمونه | مدل یادگیرنده | همیشه بالا | خنثی | خالص bp |")
+        print("  | --- | --- | --- | --- | --- | --- |")
+        for h in (1, 2, 3):
+            out = walk_forward(cands, h)
+            if not out.get("ok"):
+                print(f"  | {h} | — | {out.get('error')} | — | — | — |")
+                continue
+            sc = score(out["preds"], cands, h, args.cost_bp)
+            print(f"  | {h} | {sc['n']} | **{sc['hit_pct']}%** ({sc['directional']} تصمیم) | "
+                  f"{sc['always_up_pct']}% | {sc['flat_pct']}% | {sc['net_bp']:+.1f} |")
+        print("  اگر ستون مدل از «همیشه بالا» جلوتر نبود، مدل یادگیرنده هم روی این داده لبه ندارد.")
+        return 0
+
     models = [m.strip() for m in (getattr(args, "models", None) or "").split(",") if m.strip()]
     if models:
         from .llm import LLMAdvisor
@@ -482,8 +510,25 @@ def cmd_studio(cfg: Any, args: Any) -> int:
         print(f"  فایل: {report_dir / 'scoreboard.md'}  ·  برای پوش: ./scripts/review-push.sh")
         return 0
 
+    predictor = getattr(args, "predictor", "llm")
+    ml_table: dict[int, Any] | None = None
+    if predictor == "ml":
+        from .ml import predict_map
+
+        probe = Studio(root, symbol, out_dir, chat=None, step_min=args.step_min,
+                       horizon=args.horizon, extra_dirs=logs, skip_frozen=not args.no_skip_frozen)
+        if not probe.ensure_data():
+            print("  داده کافی نیست.")
+            return 1
+        print(f"  مدل یادگیرنده روی {len(probe.candles)} کندل آموزش می‌بیند…", flush=True)
+        ml_table = predict_map(probe.candles, args.horizon)
+        if not ml_table:
+            print("  نمونهٔ کافی برای آموزش نبود (دست‌کم ~۳۵۰ کندل لازم است).")
+            return 1
+        print(f"  پیش‌بینی برای {len(ml_table)} کندل آماده شد · منبع تصمیم‌ها: ml")
+
     chat = None
-    if not args.no_llm:
+    if not args.no_llm and predictor != "ml":
         # استودیو روی دادهٔ آفلاین با مدل محلی تصمیم می‌گیرد؛ مسیر gemini مال چرخهٔ زنده است
         cfg.set("llm.provider", "ollama")
         if args.model:
@@ -533,6 +578,19 @@ def cmd_studio(cfg: Any, args: Any) -> int:
                     report_dir=report_dir, use_cache=not args.fresh)
     if chat is not None and getattr(args, "model", None):
         studio.model_tag = args.model
+    if ml_table is not None:
+        def _ml(i: int) -> dict[str, Any]:
+            hit = ml_table.get(i)
+            if hit is None:
+                return {"direction": "flat", "strength": 0.0, "confidence": 0.0,
+                        "reason": f"کندل {i}: بیرون از بازهٔ آموزش مدل", "horizon": args.horizon}
+            return dict(hit)
+
+        studio.rule = _ml
+        studio.model_tag = "ml"
+        studio.rule_source = "ml"
+        studio.start_index = min(ml_table)      # از همان‌جا که مدل چیزی برای گفتن دارد
+
     if args.rule == "trend" and chat is None:
         from .studio import trend_rule
 

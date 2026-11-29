@@ -235,3 +235,10 @@ def test_studio_flags_that_the_app_prints_actually_exist() -> None:
     assert args.timeout == 240
     assert args.max_calls_per_hour == 0
     assert args.num_ctx == 2048
+
+
+def test_bench_and_predictor_flags_parse() -> None:
+    from tradeagent.cli import build_parser
+
+    args = build_parser().parse_args(["studio", "--bench", "--predictor", "ml"])
+    assert args.bench is True and args.predictor == "ml"

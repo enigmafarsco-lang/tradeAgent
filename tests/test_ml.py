@@ -1,0 +1,55 @@
+"""آزمون مدل یادگیرنده: باید بدون دیدن آینده کار کند و از «همیشه بالا» بهتر باشد."""
+
+from __future__ import annotations
+
+import math
+
+from tradeagent.lab import Candle
+from tradeagent.ml import predict_map, score, walk_forward
+
+
+def series(n: int = 600, drift: float = 0.05) -> list[Candle]:
+    """سری ساختگی با روند مشخص: مدل باید همان روند را یاد بگیرد."""
+    out: list[Candle] = []
+    price = 3600.0
+    for i in range(n):
+        step = drift * math.sin(i / 40.0) + 0.01 * math.sin(i / 7.0)
+        o = price
+        price += step
+        out.append(Candle(t=1_760_000_000 + i * 60, open=o, high=max(o, price) + 0.02,
+                          low=min(o, price) - 0.02, close=price, ticks=40,
+                          up_ticks=25 if step > 0 else 15, down_ticks=15 if step > 0 else 25,
+                          spread_bps=0.6))
+    return out
+
+
+def test_the_learner_beats_always_up_on_a_trending_series() -> None:
+    candles = series()
+    out = walk_forward(candles, 1, min_train=150)
+    assert out["ok"], out.get("error")
+    scored = score(out["preds"], candles, 1)
+    assert scored["directional"] > 50
+    assert scored["hit_pct"] > scored["always_up_pct"], scored
+
+
+def test_predictions_never_use_the_candle_they_predict() -> None:
+    """اولین پیش‌بینی باید بعد از حداقلِ آموزش بیاید و هیچ ایندکسی قبل از آن ساخته نشود."""
+    candles = series(400)
+    out = walk_forward(candles, 2, min_train=150)
+    first = min(p["i"] for p in out["preds"])
+    assert first >= 150
+
+
+def test_predict_map_is_ready_for_the_studio() -> None:
+    table = predict_map(series(500), 2, min_train=150)
+    assert table
+    key = min(table)
+    entry = table[key]
+    assert entry["direction"] in ("up", "down", "flat")
+    assert 0.0 <= entry["confidence"] <= 1.0
+    assert entry["reason"] and "horizon" in entry
+
+
+def test_too_little_data_is_reported_not_crashed() -> None:
+    out = walk_forward(series(80), 1, min_train=150)
+    assert out["ok"] is False and "کافی" in out["error"]

@@ -290,7 +290,10 @@ class Studio:
         self.data_stats: dict[str, Any] = {}
         self.skip_frozen = skip_frozen
         self.frozen_skipped = 0
-        self.model_tag = "ollama"      # نام مدل؛ پاسخ مدل الف برای مدل ب قابل استفاده نیست
+        self.model_tag = "ollama"
+        self.rule_source = "rule"
+        # از کجا شروع کند (مدل یادگیرنده فقط بعد از آموزش حرفی برای گفتن دارد)
+        self.start_index: int | None = None
         self.cache: dict[str, Any] = self._load_cache() if use_cache else {}
         self.candles: list[Candle] = []
         self.preds: list[Prediction] = []
@@ -363,7 +366,7 @@ class Studio:
         if self.chat is None or self.model_down:
             rule = getattr(self, "rule", None)
             out = rule(i) if rule else momentum_rule(self.candles, i, self.flat_bp)
-            out["source"] = "rule"
+            out["source"] = self.rule_source
             return out
         prompt = PREDICT_PROMPT.format(
             horizon=self.horizon, digest=json.dumps(digest, ensure_ascii=False)
@@ -417,7 +420,7 @@ class Studio:
                                 "برای عیب‌یابی: ./scripts/studio.sh --doctor")
             LOG.warning("پیش‌بینی با مدل نشد (%s)؛ قاعدهٔ تکانه جایش را می‌گیرد", self.last_error)
             out = momentum_rule(self.candles, i, self.flat_bp)
-            out["source"] = "rule"
+            out["source"] = self.rule_source
             return out
         finally:
             self.thinking_since = None
@@ -477,12 +480,15 @@ class Studio:
                                         extra_dirs=extra, stats=self.data_stats)
         return len(self.candles) >= self.window + self.horizon + 5
 
+    def _first_cursor(self) -> int:
+        return self.start_index if self.start_index is not None else self.window - 1
+
     def step(self) -> dict[str, Any] | None:
         """یک تصمیم جلو می‌رود (همان دکمهٔ «قدم بعد» در اپ)."""
         if not self.ensure_data():
             return None
         if self._cursor is None:
-            self._cursor = self.window - 1
+            self._cursor = self._first_cursor()
         stop = len(self.candles) - self.horizon
         i = self._cursor
         if i >= stop:
@@ -537,7 +543,7 @@ class Studio:
     def step_back(self) -> bool:
         """یک تصمیم عقب: دفتر از نو ساخته می‌شود تا قدم قبل."""
         cur = self._cursor if self._cursor is not None else 0
-        start = self.window - 1
+        start = self._first_cursor()
         step_units = max(1, int(getattr(self, "_step_override", 0) or self.step_min))
         target = max(0, (cur - start) // step_units - 1)
         if target <= 0:
@@ -592,7 +598,7 @@ class Studio:
         if n < self.window + self.horizon + 5:
             return {"ok": False, "error": f"کندل کافی نیست: {n}"}
         step = max(1, int(step_override or self.step_min))
-        start = max(self.window - 1, start_i if start_i is not None else self.window - 1)
+        start = max(self._first_cursor(), start_i if start_i is not None else self._first_cursor())
         stop = n - self.horizon
         made = 0
         total = len(range(start, stop, step))
