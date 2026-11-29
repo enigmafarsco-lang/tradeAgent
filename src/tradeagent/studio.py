@@ -863,6 +863,8 @@ th{background:#16233c;color:var(--muted)}
   <button class="ghost" onclick="setWin(90)">۹۰ کندل</button>
   <button class="ghost" onclick="setWin(180)">۱۸۰ کندل</button>
   <button class="ghost" onclick="setWin(360)">۳۶۰ کندل</button>
+  <button class="ghost" onclick="zoomBy(0.7)" title="زوم داخل">➕</button>
+  <button class="ghost" onclick="zoomBy(1.4)" title="زوم بیرون">➖</button>
   <button class="ghost" onclick="toggleFollow()" id="fb">همراه تصمیم: روشن</button>
   <span class="muted" id="cov"></span>
 </div>
@@ -880,6 +882,7 @@ let state=null, busy=false;
 const fmt=t=>new Date(t*1000).toISOString().slice(5,16).replace('T',' ');
 let WIN = 180;           // چند کندل روی چارت
 let follow = true;       // پنجره همراه تصمیم فعلی جلو برود
+let pan = 0;             // جابه‌جایی دستی به کندل (مثبت = عقب‌تر در زمان)
 function draw(){
   const c=document.getElementById('chart'); if(!state||!state.candles||!state.candles.length) return;
   const dpr=window.devicePixelRatio||1; c.width=c.clientWidth*dpr; c.height=400*dpr;
@@ -894,7 +897,7 @@ function draw(){
     ? state.cursor
     : off + lastIdx;
   // تصمیم فعلی حدود ۶۵٪ عرض بنشیند تا حرکت روی چارت دیده شود، نه پرش به انتها
-  const cur=Math.max(0, Math.min(lastIdx, curAbs - off));
+  const cur=Math.max(0, Math.min(lastIdx, curAbs - off - (follow ? 0 : pan)));
   let startI = Math.round(cur - WIN*0.65);
   startI = Math.max(0, Math.min(startI, Math.max(0, all.length-WIN-1)));
   const endI = Math.min(lastIdx, startI + WIN);
@@ -982,6 +985,7 @@ function draw(){
     ctx.fillText(txt, xAt(k), H-6);
   });
   draw._win = {startI, endI};
+  draw._step = step; draw._padL = padL; draw._W = W; draw._padR = padR;
 }
 let lastSig='';
 function render(force){
@@ -1067,7 +1071,35 @@ function render(force){
   document.getElementById('trades').innerHTML=trs||'<tr><td colspan="8" class="muted">هنوز معامله‌ای نیست</td></tr>';
   draw();
 }
-function setWin(n){ WIN=n; draw(); }
+function setWin(n){ WIN=Math.max(40, Math.min(1200, n)); follow=true; pan=0;
+  document.getElementById('fb').textContent='همراه تصمیم: روشن'; draw(); }
+function zoomBy(f){
+  // زوم حول همان نقطه‌ای که «اکنون» است
+  WIN=Math.max(40, Math.min(1200, Math.round(WIN*f))); draw();
+}
+function setupChartControls(){
+  const c=document.getElementById('chart');
+  c.addEventListener('wheel', ev=>{
+    ev.preventDefault();
+    zoomBy(ev.deltaY>0 ? 1.15 : 0.87);
+  }, {passive:false});
+  let downX=null, downPan=0;
+  c.addEventListener('mousedown', ev=>{ downX=ev.clientX; downPan=pan; });
+  window.addEventListener('mouseup', ()=>{ downX=null; });
+  c.addEventListener('mousemove', ev=>{
+    if(downX===null || !draw._step) return;
+    const candles=(ev.clientX-downX)/draw._step;   // هر کندل چند پیکسل
+    pan=downPan - candles;                         // کشیدن به راست = عقب‌تر
+    follow=false;
+    document.getElementById('fb').textContent='همراه تصمیم: خاموش';
+    draw();
+  });
+  c.addEventListener('dblclick', ()=>{ follow=true; pan=0;
+    document.getElementById('fb').textContent='همراه تصمیم: روشن'; draw(); });
+  c.style.cursor='grab';
+}
+if(document.readyState!=='loading') setupChartControls();
+else document.addEventListener('DOMContentLoaded', setupChartControls);
 function toggleFollow(){ follow=!follow; document.getElementById('fb').textContent='همراه تصمیم: '+(follow?'روشن':'خاموش'); draw(); }
 async function api(verb, n){
   if(busy) return; busy=true;

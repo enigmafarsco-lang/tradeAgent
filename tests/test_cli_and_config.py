@@ -221,3 +221,17 @@ def test_gold_config_allows_a_whole_cycle_of_model_calls() -> None:
     per_hour = int(llm.get("max_calls_per_hour", 0))
     rounds = int(agent.get("max_rounds", 3))
     assert per_hour == 0 or per_hour >= rounds * 10, "سقف کم، ایجنت را وسط کار می‌خواباند"
+
+
+def test_studio_flags_that_the_app_prints_actually_exist() -> None:
+    """`--fresh` در متن راهنما بود ولی در پارسر نبود؛ argparse آن را رد می‌کرد."""
+    from tradeagent.cli import build_parser
+
+    args = build_parser().parse_args([
+        "studio", "--fresh", "--timeout", "240", "--max-calls-per-hour", "0",
+        "--num-ctx", "2048", "--ollama-url", "http://127.0.0.1:11434",
+    ])
+    assert args.fresh is True
+    assert args.timeout == 240
+    assert args.max_calls_per_hour == 0
+    assert args.num_ctx == 2048

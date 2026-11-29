@@ -110,6 +110,12 @@ def build_parser() -> argparse.ArgumentParser:
                           help="فقط بگو با این هزینه کدام افق جای سود دارد (بدون تصمیم‌گیری)")
     p_studio.add_argument("--rule", choices=["momentum", "trend"], default="momentum",
                           help="قاعدهٔ جایگزین مدل: momentum (۵ دقیقه) یا trend (۵ و ۱۵ دقیقه هم‌جهت)")
+    p_studio.add_argument("--fresh", action="store_true",
+                          help="کشِ پاسخ مدل را نادیده بگیر؛ هر تصمیم تازه از مدل پرسیده شود")
+    p_studio.add_argument("--timeout", type=float, default=None,
+                          help="مهلت هر فراخوانی مدل (ثانیه)؛ مدل محلی پیش‌فرض ۱۸۰")
+    p_studio.add_argument("--max-calls-per-hour", dest="max_calls_per_hour", type=int, default=None,
+                          help="سقف فراخوانی مدل در ساعت؛ ۰ = بدون سقف (پیش‌فرض مدل محلی)")
     p_studio.add_argument("--no-llm", action="store_true", help="بدون مدل: فقط قاعدهٔ تکانه")
     p_studio.add_argument("--serve", action="store_true", help="اپ را روی پورت بالا بیاور")
     p_studio.add_argument("--auto", action="store_true",
