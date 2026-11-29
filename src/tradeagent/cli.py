@@ -539,6 +539,20 @@ def cmd_studio(cfg: Any, args: Any) -> int:
                        "نویز" if row["n"] < 30 else "ضعیف")
             print(f"  | {thr:.2f} | {row['n']} | {row['hit_pct']}% | "
                   f"{row['per_trade_bp']:+.2f}±{row['se_bp']:.2f}bp | {row['t']:+.2f} | {verdict} |")
+        print("")
+
+        # دیوار ریاضی: با این اندازهٔ حرکت، دقت لازم برای سربه‌سر شدن چقدر است؟
+        from .ml import breakeven_table
+
+        print(f"  دیوار ریاضی با هزینهٔ {args.cost_bp:g}bp در هر معامله:")
+        print("  | افق | میانگین |حرکت| | دقت لازم برای سربه‌سر | قاعدهٔ ۵ دقیقه | فاصله |")
+        print("  | --- | --- | --- | --- | --- |")
+        for row in breakeven_table(cands, (1, 2, 3, 5, 10, 15), cost_bp=args.cost_bp):
+            mark = " ✅" if row["gap_pct"] <= 0 else ""
+            print(f"  | {row['horizon']} | {row['avg_abs_bp']}bp | **{row['breakeven_pct']}%** | "
+                  f"{row['momentum_pct']}% | {row['gap_pct']:+.1f} واحد{mark} |")
+        print("  این عدد به مدل کاری ندارد: خاصیت بازار و هزینهٔ توست. اگر به آن نرسی، مدل بهتر هم "
+              "نجاتت نمی‌دهد؛ راه‌های واقعی: افق بزرگ‌تر یا هزینهٔ کمتر.")
         print(f"  اگر لیفت مثبت بود: ./scripts/studio.sh --serve --predictor ml --target move "
               f"--move-bp {args.move_bp:g} --move-p {args.move_p:g}")
         return 0

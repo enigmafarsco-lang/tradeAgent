@@ -172,3 +172,17 @@ def test_gate_eval_compares_inside_and_outside_the_volatility_gate() -> None:
     assert abs(gate["per_trade_bp"] - 4.0) < 0.05   # ۵bp حرکت منهای ۱bp هزینه
     assert gate["se_bp"] == 0.0 and gate["t"] == 0.0   # همهٔ معامله‌ها دقیقاً یک اندازه‌اند
     assert out["rows"]["revert5_gate"]["per_trade_bp"] < 0
+
+
+def test_breakeven_accuracy_is_arithmetic_not_modelling() -> None:
+    """میانگین |حرکت| ۲.۵bp و هزینهٔ ۱bp ⇒ دقت لازم ۰.۵ + ۱/(۲×۲.۵) = ۷۰٪."""
+    from tradeagent.ml import breakeven_table
+
+    candles = [Candle(t=1_760_000_000 + i * 60, open=3600.0 * (1 + 2.5e-4 * i),
+                      high=3600.0 * (1 + 2.5e-4 * i), low=3600.0 * (1 + 2.5e-4 * i),
+                      close=3600.0 * (1 + 2.5e-4 * i), ticks=50) for i in range(200)]
+    row = breakeven_table(candles, (1,), cost_bp=1.0)[0]
+    assert abs(row["avg_abs_bp"] - 2.5) < 0.05
+    assert abs(row["breakeven_pct"] - 70.0) < 0.2
+    assert row["momentum_pct"] == 100.0            # روند یک‌طرفه، قاعدهٔ ۵ دقیقه همیشه درست
+    assert row["gap_pct"] < 0

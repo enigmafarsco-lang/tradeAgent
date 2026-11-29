@@ -195,6 +195,42 @@ def score_move(preds: Sequence[dict[str, Any]], *, threshold: float = 0.6,
     }
 
 
+def breakeven_table(candles: Sequence[Candle], horizons: Sequence[int] = (1, 2, 3, 5, 10, 15),
+                    *, cost_bp: float = 1.0) -> list[dict[str, Any]]:
+    """دیوارِ ریاضی: با این اندازهٔ حرکت و این هزینه، چند درصد باید درست باشی تا سربه‌سر شوی؟
+
+    سود هر معامله = (۲p − ۱)·میانگین|حرکت| − هزینه، پس p ≥ ۰.۵ + هزینه/(۲·میانگین|حرکت|).
+    این عدد هیچ ربطی به مدل ندارد؛ خاصیت بازار و هزینهٔ توست. اگر بهترین روش شناخته‌شده به آن
+    نرسد، مدل بهتر هم نجاتش نمی‌دهد.
+    """
+    rows: list[dict[str, Any]] = []
+    for h in horizons:
+        moves = [(candles[i + h].close / candles[i].close - 1.0) * 1e4
+                 for i in range(len(candles) - h)]
+        moves = [m for m in moves if m == m]
+        if not moves:
+            continue
+        avg_abs = sum(abs(m) for m in moves) / len(moves)
+        need = 0.5 + cost_bp / (2 * avg_abs) if avg_abs else 1.0
+        mo = 0
+        mo_n = 0
+        for i in range(5, len(candles) - h):
+            ref = candles[i - 5].close
+            side = 1 if candles[i].close >= ref else -1
+            move = (candles[i + h].close / candles[i].close - 1.0) * 1e4
+            mo_n += 1
+            mo += int(side * move > 0)
+        rows.append({
+            "horizon": h,
+            "avg_abs_bp": round(avg_abs, 2),
+            "breakeven_pct": round(100 * need, 1),
+            "momentum_pct": round(100 * mo / mo_n, 1) if mo_n else 0.0,
+            "gap_pct": round(100 * (need - (mo / mo_n if mo_n else 0.5)), 1),
+            "reachable": need <= 0.6,
+        })
+    return rows
+
+
 STRATEGIES = {
     "always_up": "همیشه بالا (بوی دریفت)",
     "momentum5": "قاعدهٔ ۵ دقیقه (ادامهٔ روند)",
