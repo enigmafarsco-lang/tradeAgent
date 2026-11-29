@@ -192,3 +192,15 @@ def test_a_version_mismatch_is_answered_with_a_reboot() -> None:
     ]
     text = diag._gpu_verdict(probes)
     assert "ری‌استارت" in text and "mismatch" in text
+
+
+def test_a_six_gig_card_is_warned_about_a_seven_b_model() -> None:
+    """۴۰۵۰ لپ‌تاپ ۶GB دارد؛ ۷b با ctx کامل جا نمی‌شود و می‌ریزد روی CPU."""
+    probes = [
+        diag.Probe("کارت NVIDIA (nvidia-smi)", True, "RTX 4050 Laptop, 6141 MiB, 2 MiB, 595.99"),
+        diag.Probe("VRAM آزاد", True, "4.9 GB آزاد از 6.0 GB"),
+        diag.Probe("ollama از GPU استفاده کرد", True, "library=cuda"),
+    ]
+    text = diag._gpu_verdict(probes, "qwen2.5:7b-instruct")
+    assert "qwen2.5:3b-instruct" in text
+    assert diag._gpu_verdict(probes, "qwen2.5:1.5b-instruct") == ""

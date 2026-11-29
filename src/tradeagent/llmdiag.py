@@ -255,14 +255,26 @@ def best_url(probes: list[Probe]) -> str | None:
 def verdict(probes: list[Probe], model: str) -> str:
     """جملهٔ آخر: چه کاری واقعاً لازم است (اول کارت گرافیک، بعد آدرس)."""
     by_name = {p.name: p for p in probes}
-    gpu_issue = _gpu_verdict(probes)
+    gpu_issue = _gpu_verdict(probes, model)
     url_issue = _url_verdict(probes, model)
     if gpu_issue and url_issue:
         return gpu_issue + " — و " + url_issue
     return gpu_issue or url_issue
 
 
-def _gpu_verdict(probes: list[Probe]) -> str:
+MODEL_GB = (("72b", 40.0), ("32b", 19.0), ("14b", 9.0), ("7b", 5.3), ("8b", 5.6), ("3b", 2.0), ("1.5b", 1.0))
+
+
+def model_vram_gb(model: str) -> float:
+    """تخمین حجم مدل روی VRAM از نامش (همان عددی که ollama ps نشان می‌دهد)."""
+    name = (model or "").lower()
+    for tag, size in MODEL_GB:
+        if tag in name:
+            return size
+    return 0.0
+
+
+def _gpu_verdict(probes: list[Probe], model: str = "") -> str:
     card = next((p for p in probes if p.name.startswith("کارت NVIDIA")), None)
     vram = next((p for p in probes if p.name.startswith("VRAM")), None)
     on_gpu = next((p for p in probes if p.name.startswith("ollama از GPU")), None)
@@ -302,6 +314,17 @@ def _gpu_verdict(probes: list[Probe]) -> str:
                     "`--model qwen2.5:1.5b-instruct --num-ctx 2048`، یا برنامه‌های VRAM‌گیر را ببند.")
         return ("کارت و درایور دیده می‌شوند ولی ollama روی CPU اجرا شد: ollama را به‌روز کن "
                 "(`curl -fsSL https://ollama.com/install.sh | sh`) و سرویس را ری‌استارت کن.")
+    vram = next((p for p in probes if p.name.startswith("VRAM")), None)
+    if vram and vram.ok and model:
+        try:
+            free = float(vram.detail.split(" GB")[0])
+        except (ValueError, IndexError):
+            free = 0.0
+        need = model_vram_gb(model)
+        if need and free and free < need + 0.9:
+            small = "qwen2.5:3b-instruct" if need > 3 else "qwen2.5:1.5b-instruct"
+            return (f"کارت سالم است ولی {free:g} GB آزاد برای «{model}» (~{need:g} GB) تنگ است؛ "
+                    f"اگر `ollama ps` کمتر از «100% GPU» نوشت، از «--model {small}» استفاده کن.")
     return ""
 
 
