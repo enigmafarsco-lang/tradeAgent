@@ -427,7 +427,7 @@ def cmd_studio(cfg: Any, args: Any) -> int:
         print(f"  torch: {'آماده' if info.get('ok') else info.get('why')} · دستگاه: "
               f"{info.get('name')} ({info.get('device')})")
         if not info.get("ok"):
-            print(f"  نصب: {BACKENDS['chronos']['install']}")
+            print(f"  نصب: {BACKENDS['chronos']['install']}  (بدون venv هم کار می‌کند)")
             return 1
         kind = getattr(args, "tsfm", None) or "chronos"
         print(f"  بار کردن {BACKENDS[kind]['label']} …", flush=True)

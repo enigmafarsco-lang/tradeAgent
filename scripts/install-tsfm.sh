@@ -5,21 +5,61 @@
 #   ./scripts/install-tsfm.sh kronos     # Kronos (مخصوص کندل، ۲۴.۷M) + مخزنش
 #   ./scripts/install-tsfm.sh both
 #
-# torch با CUDA نصب می‌شود تا روی RTX 4060 اجرا شود، نه CPU.
+# نکتهٔ مهم: بسته باید در همان مفسری نصب شود که اپ با آن اجرا می‌شود. دبیان/اوبونتو نصب
+# سراسری را با «externally-managed-environment» رد می‌کند، پس این اسکریپت به ترتیب:
+#   ۱) اگر .venv هست، همان را استفاده می‌کند؛
+#   ۲) وگرنه .venv با --system-site-packages می‌سازد (بسته‌های فعلی را هم می‌بیند)؛
+#   ۳) و اگر venv نصب نبود، --user --break-system-packages.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-PY=".venv/bin/python"
-[ -x "$PY" ] || PY="python3"
 WHAT="${1:-chronos}"
+PY=""
+PIP_EXTRA=()
 
-echo "── نصب torch (CUDA 12.4) ─────────────────────────────────────────"
-"$PY" -m pip install --upgrade pip >/dev/null
-"$PY" -m pip install torch --index-url https://download.pytorch.org/whl/cu124
+if [ -n "${TRADEAGENT_PY:-}" ] && [ -x "${TRADEAGENT_PY}" ]; then
+  PY="$TRADEAGENT_PY"
+elif [ -x ".venv/bin/python" ]; then
+  PY=".venv/bin/python"
+elif python3 -m venv --system-site-packages .venv >/dev/null 2>&1 && [ -x ".venv/bin/python" ]; then
+  echo "── .venv ساخته شد (با دسترسی به بسته‌های سیستم) ──────────────────"
+  PY=".venv/bin/python"
+else
+  PY="python3"
+  PIP_EXTRA=(--user --break-system-packages)
+  echo "── venv در دسترس نیست؛ نصب برای کاربر جاری ───────────────────────"
+fi
+
+echo "── مفسر: $PY ───────────────────────────────────────────────────"
+"$PY" -c 'import sys; print("   ", sys.executable, sys.version.split()[0])'
+
+pip_install() {                       # pip_install <args…>
+  if [ "${DRY_RUN:-0}" = "1" ]; then
+    echo "   [dry-run] $PY -m pip install ${PIP_EXTRA[*]:-} $*"
+  else
+    "$PY" -m pip install "${PIP_EXTRA[@]:-}" "$@"
+  fi
+}
+
+echo "── تست نصب torch با CUDA ────────────────────────────────────────"
+if ! "$PY" -c "import torch" 2>/dev/null; then
+  pip_install --upgrade pip >/dev/null 2>&1 || true
+  # اول چرخ CUDA رسمی، و اگر جواب نداد همان PyPI (روی لینوکس خودش CUDA دارد)
+  pip_install torch --index-url https://download.pytorch.org/whl/cu124 \
+    || pip_install torch
+fi
+"$PY" - <<'PYEOF'
+import torch
+print(f"   torch {torch.__version__} · cuda در دسترس: {torch.cuda.is_available()}")
+if torch.cuda.is_available():
+    print(f"   کارت: {torch.cuda.get_device_name(0)}")
+else:
+    print("   ⚠ روی CPU هستیم؛ برای GPU درایور NVIDIA را چک کن (nvidia-smi).")
+PYEOF
 
 if [ "$WHAT" = "chronos" ] || [ "$WHAT" = "both" ]; then
   echo "── نصب chronos-forecasting ──────────────────────────────────────"
-  "$PY" -m pip install "chronos-forecasting>=1.5"
+  "$PY" -c "import chronos" 2>/dev/null || pip_install "chronos-forecasting>=1.5"
 fi
 
 if [ "$WHAT" = "kronos" ] || [ "$WHAT" = "both" ]; then
@@ -27,7 +67,7 @@ if [ "$WHAT" = "kronos" ] || [ "$WHAT" = "both" ]; then
   if [ ! -d "$HOME/Kronos/model" ]; then
     git clone --depth 1 https://github.com/shiyu-coder/Kronos.git "$HOME/Kronos"
   fi
-  "$PY" -m pip install -r "$HOME/Kronos/requirements.txt"
+  pip_install -r "$HOME/Kronos/requirements.txt"
   echo "   (KRONOS_PATH پیش‌فرض ~/Kronos است؛ اگر جای دیگری بردی ست کن)"
 fi
 

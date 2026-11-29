@@ -29,15 +29,13 @@ BACKENDS: dict[str, dict[str, Any]] = {
         "model": "amazon/chronos-bolt-small",
         "label": "Chronos-Bolt small (۴۸M، آمازون)",
         "context": 256,
-        "install": "pip install torch --index-url https://download.pytorch.org/whl/cu124 "
-                   "&& pip install chronos-forecasting",
+        "install": "./scripts/install-tsfm.sh",
     },
     "kronos": {
         "model": "NeoQuasar/Kronos-small",
         "label": "Kronos small (۲۴.۷M، مخصوص کندل)",
         "context": 400,
-        "install": "git clone https://github.com/shiyu-coder/Kronos.git ~/Kronos && "
-                   "pip install -r ~/Kronos/requirements.txt",
+        "install": "./scripts/install-tsfm.sh kronos",
     },
 }
 

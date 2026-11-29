@@ -71,8 +71,8 @@ def test_backend_errors_are_persian_and_actionable() -> None:
 
 def test_unknown_backend_defaults_are_declared() -> None:
     assert BACKENDS["chronos"]["context"] > 0
-    assert "chronos-forecasting" in BACKENDS["chronos"]["install"]
-    assert "Kronos" in BACKENDS["kronos"]["install"]
+    assert "install-tsfm.sh" in BACKENDS["chronos"]["install"]
+    assert "kronos" in BACKENDS["kronos"]["install"]
 
 
 def test_quantile_tensor_turns_into_one_forecast_per_window() -> None:
