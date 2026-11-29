@@ -253,6 +253,16 @@ def trend_rule(candles: Sequence[Candle], i: int, flat_bp: float = 0.0) -> dict[
             "reason": f"۵ دقیقه {m5:+.1f}bp و ۱۵ دقیقه {m15:+.1f}bp هر دو {direction}."}
 
 
+def _wall_line_verdict(need: float, got: float) -> str:
+    """حکم یک خطی: آیا دقت فعلی به دقتِ لازم می‌رسد؟"""
+    gap = need - got
+    if gap <= 0:
+        return "دقتِ لازم آورده شد؛ هزینه پوشش دارد"
+    if gap <= 5:
+        return "نزدیک است ولی هنوز نه؛ با کمی دادهٔ بیشتر دوباره بسنج"
+    return "این مدل با این افق و این هزینه سودآور نیست"
+
+
 def momentum_rule(candles: Sequence[Candle], i: int, flat_bp: float = 0.0) -> dict[str, Any]:
     """قاعدهٔ سادهٔ ۵ دقیقه — پیش‌فرض بدون مدل، و خط مبنا.
 
@@ -699,6 +709,12 @@ class Studio:
             if scored else 0.0,
             "breakeven_ok": bool(scored) and (sum(abs(p.actual_bp or 0) for p in scored) / len(scored))
             > self.cost_bp,
+            # دیوار ریاضی: (۲p−۱)·میانگین|حرکت| − هزینه = ۰  ⇒  p = ۰.۵ + هزینه/(۲·میانگین|حرکت|)
+            "need_hit_pct": (
+                round(100.0 * (0.5 + self.cost_bp / (2 * (sum(abs(p.actual_bp or 0) for p in scored)
+                                                       / len(scored)))), 1)
+                if scored and sum(abs(p.actual_bp or 0) for p in scored) > 0 else None
+            ),
             },
             "significance": self._significance(directional),
             "flat": {
@@ -728,6 +744,17 @@ class Studio:
             return 0.0
         ups = sum(1 for p in scored if (p.actual_bp or 0) > 0)
         return round(100.0 * ups / len(scored), 1)
+
+
+    def _wall_line(self, tot: dict[str, Any], sig: dict[str, Any], st: dict[str, Any]) -> str:
+        """یک خط که نمی‌گذارد کسی دقت ۴۲٪ را با «سربه‌سر ممکن است» اشتباه بگیرد."""
+        need = tot.get("need_hit_pct")
+        if not need:
+            return "- دیوار هزینه: حرکت واقعی صفر بود؛ با این افق معامله معنا ندارد"
+        got = sig.get("hit_pct", 0.0)
+        gap = round(need - got, 1)
+        return (f"- دیوار هزینه: برای سربه‌سر شدن **{need}%** دقت لازم است · دقت فعلی {got}% · "
+                f"فاصله {gap:+.1f} واحد → {_wall_line_verdict(need, got)}")
 
     def _edge_verdict(self, sig: dict[str, Any]) -> str:
         """آیا مدل از «همیشه بالا» جلوتر است؟ اختلاف و بازهٔ اطمینان، نه شعار."""
@@ -807,8 +834,8 @@ class Studio:
             f"حرکت زیر آستانهٔ {st['flat_bp']}bp ماند",
             f"- میانگین حرکت واقعی بعد از افق: {tot['avg_actual_bp']:+.2f}bp · خطای مدل: {tot['model_errors']}",
             f"- دقیقه‌های مرده که رد شدند (بازار بسته): {tot.get('frozen_skipped', 0)}",
-            f"- میانگین |حرکت| در افق: {tot.get('avg_abs_move_bp', 0):.2f}bp در برابر هزینهٔ {st['cost_bp']}bp "
-            f"→ {'سربه‌سر ممکن است' if tot.get('breakeven_ok') else 'هزینه از حرکت بزرگ‌تر است؛ با این افق سود ممکن نیست'}",
+            f"- میانگین |حرکت| در افق: {tot.get('avg_abs_move_bp', 0):.2f}bp در برابر هزینهٔ {st['cost_bp']}bp",
+            self._wall_line(tot, sig, st),
             "",
             "## معاملات کاغذی",
             f"- بازشده: {tr['trades']} · بسته: {tr['closed']} · باز: {tr['open']}",

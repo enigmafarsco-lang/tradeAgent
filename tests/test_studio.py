@@ -595,3 +595,20 @@ def test_hybrid_mode_shows_the_learner_to_the_language_model(tmp_path) -> None:
     out = studio.predict(studio.window - 1)
     assert '"ml"' in seen["prompt"] and "0.63" in seen["prompt"]
     assert out["direction"] == "down" and out["source"] == "ollama"
+
+
+def test_review_prints_the_accuracy_the_market_demands(tmp_path) -> None:
+    """گزارش باید بگوید «۶۳٪ لازم است و ۴۲٪ داری»، نه فقط «سربه‌سر ممکن است»."""
+    logs = make_logs(tmp_path)
+    studio = Studio(logs, "XAUUSD_i", tmp_path / "wall", chat=None, step_min=1, horizon=3)
+    studio.rule = lambda i: {"direction": "down", "strength": 1.0, "confidence": 0.9,
+                             "reason": "همیشه پایین", "horizon": 3}   # روی سری صعودی: اشتباه
+    studio.rule_source = "rule"
+    studio.walk(limit=120)
+    md = studio.review_markdown()
+    wall = [line for line in md.splitlines() if "دیوار هزینه" in line]
+    assert wall, "خط دیوار هزینه در گزارش نیست"
+    assert "%" in wall[0] and ("سودآور نیست" in wall[0] or "دقتِ لازم" in wall[0])
+    from tradeagent.studio import _wall_line_verdict
+    assert _wall_line_verdict(63.1, 42.3).startswith("این مدل")
+    assert "هزینه پوشش دارد" in _wall_line_verdict(63.1, 70.0)
