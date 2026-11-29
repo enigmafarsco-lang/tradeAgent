@@ -303,6 +303,7 @@ class Studio:
         self.skip_frozen = skip_frozen
         self.frozen_skipped = 0
         self.model_tag = "ollama"
+        self.question_label = ""      # «جهت» یا «بزرگی حرکت > X bp» — در گزارش نوشته می‌شود
         self.rule_source = "rule"
         # از کجا شروع کند (مدل یادگیرنده فقط بعد از آموزش حرفی برای گفتن دارد)
         self.start_index: int | None = None
@@ -788,6 +789,7 @@ class Studio:
             "## تنظیمات",
             f"- افق: {st['horizon_candles']} کندل M1 · گام: {st['step_min']} دقیقه",
             f"- آستانهٔ خنثی: {st['flat_bp']}bp · هزینهٔ هر معامله: {st['cost_bp']}bp · کمترین اطمینان: {st['min_conf']}",
+            *([f"- سؤال مدل: {self.question_label}"] if self.question_label else []),
             "",
             "## نتیجه",
             f"- تصمیم: {tot['decisions']} · سنجیده: {tot['scored']} · جهت‌دار: {tot['directional']} "

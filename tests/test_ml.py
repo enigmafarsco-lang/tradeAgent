@@ -74,3 +74,82 @@ def test_tie_candles_still_receive_a_prediction() -> None:
     out = walk_forward(candles, 1, min_train=150)
     indices = {p["i"] for p in out["preds"]}
     assert 200 in indices or any(i in indices for i in range(200, 250))
+
+
+def test_tick_features_see_the_jump_that_ohlc_hides() -> None:
+    """ویژگی‌های تیک‌به‌تیک باید درون همان دقیقه ساخته شوند، نه از OHLC."""
+    from tradeagent.lab import m1_candles_from_ticks
+
+    ticks = []
+    mid = 3600.0
+    for i in range(90):
+        mid += 0.05 if i % 3 else -0.04
+        if i == 45:
+            mid += 2.0
+        ticks.append((1_760_000_000_000 + i * 500, mid - 0.1, mid + 0.1, 1 + i % 4))
+    candle = m1_candles_from_ticks(ticks)[0]
+    assert candle.max_jump_bp > 3.0            # جهش ۲ دلاری دیده شد
+    assert candle.big_ticks >= 1
+    assert candle.flips > 10                   # بازار تکه‌تکه بود
+    assert candle.up_vol > 0 and candle.down_vol > 0
+
+
+def test_move_target_labels_by_size_not_by_side() -> None:
+    from tradeagent.ml import samples
+
+    candles = series(400)
+    xs, ys, idx = samples(candles, 2, target="move", move_bp=1.0)
+    assert len(xs) == len(ys) == len(idx)
+    assert set(ys) <= {0, 1}                   # بدون None: هر کندل یا بزرگ بود یا نه
+    for k, i in enumerate(idx[:50]):
+        move = abs(candles[i + 2].close / candles[i].close - 1.0) * 1e4
+        assert ys[k] == int(move > 1.0)
+
+
+def test_move_scoring_reports_base_rate_and_lift() -> None:
+    from tradeagent.ml import score_move
+
+    preds = [{"p_pos": 0.9, "y": 1, "actual_bp": 12.0},
+             {"p_pos": 0.8, "y": 1, "actual_bp": -9.0},
+             {"p_pos": 0.7, "y": 0, "actual_bp": 2.0},
+             {"p_pos": 0.2, "y": 0, "actual_bp": 1.0},
+             {"p_pos": 0.1, "y": 1, "actual_bp": -11.0}]
+    out = score_move(preds, threshold=0.6, move_bp=8.0)
+    assert out["base_pct"] == 60.0             # ۳ از ۵ حرکت بزرگ بود
+    assert out["selected"] == 3
+    assert out["precision_pct"] == 66.7
+    assert out["lift_pct"] == 6.7
+    assert out["auc"] > 0.6
+
+
+def _bursty(n: int = 700) -> list[Candle]:
+    """سری‌ای که در آن «سه دقیقهٔ پرنوسان» با فاصلهٔ منظم تکرار می‌شود؛ مدل بزرگی باید
+    یاد بگیرد آن دقایق را از قبل تشخیص بدهد."""
+    out: list[Candle] = []
+    px = 3600.0
+    t = 1_760_000_000
+    for i in range(n):
+        burst = (i % 12) in (0, 1, 2)
+        step = (3.0 if i % 2 == 0 else -2.4) if burst else (0.05 if i % 2 == 0 else -0.05)
+        prev = px
+        px += step
+        out.append(Candle(t=t + i * 60, open=prev, high=max(prev, px) + 0.02, low=min(prev, px) - 0.02,
+                          close=px, ticks=200 if burst else 40, volume=200.0 if burst else 60.0,
+                          spread_bps=1.0, up_ticks=150 if burst else 20,
+                          down_ticks=50 if burst else 20,
+                          max_jump_bp=3.0 if burst else 0.2,
+                          big_ticks=20 if burst else 0, flips=80 if burst else 10,
+                          span_sec=59.0 if burst else 20.0,
+                          up_vol=150.0 if burst else 30.0, down_vol=50.0 if burst else 30.0))
+    return out
+
+
+def test_move_mode_trades_only_on_high_probability_candles() -> None:
+    from tradeagent.ml import predict_map
+
+    candles = _bursty(700)
+    table = predict_map(candles, 2, min_train=150, target="move", move_bp=4.0, move_p_min=0.6)
+    assert table, "باید دست‌کم چند کندل انتخاب شود"
+    assert all(v["direction"] in ("up", "down") for v in table.values())
+    assert all(v["p_move"] >= 0.6 for v in table.values())
+    assert all("مدل بزرگی" in v["reason"] for v in table.values())

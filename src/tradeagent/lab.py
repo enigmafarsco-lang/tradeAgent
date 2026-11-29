@@ -51,6 +51,14 @@ class Candle:
     spread_bps: float = 0.0    # میانگین اسپرد در دقیقه
     up_ticks: int = 0          # تیک‌های با جهت مثبت (فشار خرید)
     down_ticks: int = 0
+    # --- آمار درون‌دقیقه‌ای که فقط از خود تیک‌ها درمی‌آید (نه از OHLC) ---
+    max_jump_bp: float = 0.0   # بزرگ‌ترین جهش یک تیکی در این دقیقه
+    big_ticks: int = 0         # تیک‌هایی با جهش ≥ ۱bp
+    flips: int = 0             # تعداد تغییر جهت بین تیک‌های متوالی
+    span_sec: float = 0.0      # فاصلهٔ اولین تا آخرین تیک
+    up_vol: float = 0.0        # حجمی که در تیک صعودی رد شده
+    down_vol: float = 0.0
+    vwap_dist_bp: float = 0.0  # فاصلهٔ بسته‌شدن از VWAP دقیقه
 
     @property
     def range_bp(self) -> float:
@@ -77,27 +85,48 @@ def m1_candles_from_ticks(ticks: Iterable[tuple[int, float, float, float]]) -> l
         if minute != cur_minute:
             if cur is not None:
                 cur.spread_bps = spread_sum / n_spread if n_spread else 0.0
+                if v_sum:
+                    cur.vwap_dist_bp = (cur.close - pv_sum / v_sum) / cur.close * 1e4
                 out.append(cur)
             cur = Candle(t=minute * 60, open=mid, high=mid, low=mid, close=mid)
             cur_minute = minute
             spread_sum, n_spread = 0.0, 0
+            pv_sum, v_sum, first_ms, last_dir = 0.0, 0.0, ms, 0
         assert cur is not None
+        vol = volume or 1.0
         cur.high = max(cur.high, mid)
         cur.low = min(cur.low, mid)
         cur.close = mid
         cur.ticks += 1
-        cur.volume += volume or 1.0
+        cur.volume += vol
+        first_ms = first_ms if cur.ticks > 1 else ms
+        cur.span_sec = (ms - first_ms) / 1000.0
         if last_mid:
+            step = (mid - last_mid) / mid * 1e4
             if mid > last_mid:
                 cur.up_ticks += 1
+                cur.up_vol += vol
             elif mid < last_mid:
                 cur.down_ticks += 1
+                cur.down_vol += vol
+            cur.max_jump_bp = max(cur.max_jump_bp, abs(step))
+            if abs(step) >= 1.0:
+                cur.big_ticks += 1
+            if cur.ticks > 2:
+                if (step > 0 and last_dir < 0) or (step < 0 and last_dir > 0):
+                    cur.flips += 1
+                if step:
+                    last_dir = 1 if step > 0 else -1
         last_mid = mid
+        pv_sum += mid * vol
+        v_sum += vol
         if bid > 0 and ask >= bid:
             spread_sum += ((ask - bid) / mid) * 1e4
             n_spread += 1
     if cur is not None:
         cur.spread_bps = spread_sum / n_spread if n_spread else 0.0
+        if v_sum:
+            cur.vwap_dist_bp = (cur.close - pv_sum / v_sum) / cur.close * 1e4
         out.append(cur)
     return [c for c in out if c.close > 0]
 
@@ -347,7 +376,7 @@ def load_candles(
     stamp = "|".join(f"{f.name}:{f.stat().st_size}:{int(f.stat().st_mtime)}" for f in files if f.exists())
     import hashlib
 
-    key = hashlib.sha1((symbol + "|" + stamp).encode("utf-8")).hexdigest()
+    key = hashlib.sha1((symbol + "|v3|" + stamp).encode("utf-8")).hexdigest()
     if cache_dir:
         cached = Path(cache_dir) / f"candles_{symbol}_{key}.json.gz"
         if cached.exists():
@@ -430,6 +459,9 @@ FEATURE_NAMES: tuple[str, ...] = (
     "ema20_dist", "ema60_dist",
     "velocity5", "accel", "trend_strength",
     "sin_hour", "cos_hour",
+    # تیک‌به‌تیک (۲.۰): آنچه در OHLC دیده نمی‌شود
+    "jump_max_bp", "jump_vs_atr", "jump20_vs_atr", "big_tick_share", "flip_rate",
+    "flow", "flow5", "vwap_dist_bp", "span_ratio", "tick_size_bp",
 )
 
 
@@ -493,6 +525,14 @@ def features_at(candles: Sequence[Candle], i: int) -> dict[str, float] | None:
     ret5 = ret(5)
     ret10_avg = ret(10) / 2.0
 
+    # --- ویژگی‌های تیک‌به‌تیک: آنچه OHLC نشان نمی‌دهد (پرش، تکه‌تکه‌شدن، جریان حجم) ---
+    flow_vol = cur.up_vol + cur.down_vol
+    win5 = candles[max(0, i - 4): i + 1]
+    up5 = sum(c.up_vol for c in win5)
+    down5 = sum(c.down_vol for c in win5)
+    jump20 = [c.max_jump_bp for c in window20]
+    jump_mean = sum(jump20) / len(jump20) if jump20 else 0.0
+
     return {
         "ret1_bp": ret(1),
         "ret3_bp": ret(3),
@@ -519,6 +559,17 @@ def features_at(candles: Sequence[Candle], i: int) -> dict[str, float] | None:
         "trend_strength": abs(ret(15)) / atr if atr else 0.0,
         "sin_hour": math.sin(2 * math.pi * hours / 24.0),
         "cos_hour": math.cos(2 * math.pi * hours / 24.0),
+        # تیک‌به‌تیک
+        "jump_max_bp": cur.max_jump_bp,
+        "jump_vs_atr": (cur.max_jump_bp / atr) if atr else 0.0,
+        "jump20_vs_atr": (jump_mean / atr) if atr else 0.0,
+        "big_tick_share": (cur.big_ticks / cur.ticks) if cur.ticks else 0.0,
+        "flip_rate": (cur.flips / max(1, cur.ticks - 2)),
+        "flow": ((cur.up_vol - cur.down_vol) / flow_vol) if flow_vol else 0.0,
+        "flow5": ((up5 - down5) / (up5 + down5)) if (up5 + down5) else 0.0,
+        "vwap_dist_bp": cur.vwap_dist_bp,
+        "span_ratio": cur.span_sec / 60.0,
+        "tick_size_bp": cur.range_bp / max(1, cur.ticks),
     }
 
 

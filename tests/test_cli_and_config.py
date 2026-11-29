@@ -242,3 +242,8 @@ def test_bench_and_predictor_flags_parse() -> None:
 
     args = build_parser().parse_args(["studio", "--bench", "--predictor", "ml"])
     assert args.bench is True and args.predictor == "ml"
+    assert args.target == "dir" and args.move_bp == 8.0 and args.move_p == 0.6
+
+    mv = build_parser().parse_args(["studio", "--predictor", "ml", "--target", "move",
+                                    "--move-bp", "6", "--move-p", "0.7"])
+    assert mv.target == "move" and mv.move_bp == 6.0 and mv.move_p == 0.7

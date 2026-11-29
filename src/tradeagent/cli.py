@@ -115,6 +115,13 @@ def build_parser() -> argparse.ArgumentParser:
                                "عنوان مشاور ایجنت)، یا قاعده")
     p_studio.add_argument("--bench", action="store_true",
                           help="بدون مدل زبانی: افق ۱ تا ۳ را با مدل یادگیرنده و مبناها بسنج")
+    p_studio.add_argument("--target", choices=["dir", "move"], default="dir",
+                          help="سؤال مدل: dir = جهت دو کندل بعد، move = آیا حرکت از آستانه بزرگ‌تر "
+                               "می‌شود (با --move-bp)")
+    p_studio.add_argument("--move-bp", dest="move_bp", type=float, default=8.0,
+                          help="آستانهٔ حرکت بزرگ برای --target move (bp، پیش‌فرض ۸)")
+    p_studio.add_argument("--move-p", dest="move_p", type=float, default=0.6,
+                          help="کمترین احتمالی که مدل بزرگی باید بدهد تا معامله شود (پیش‌فرض ۰.۶)")
     p_studio.add_argument("--models", default=None,
                           help="مقایسهٔ چند مدل با کاما: qwen2.5:7b-instruct,qwen2.5:3b-instruct")
     p_studio.add_argument("--fresh", action="store_true",
@@ -472,6 +479,28 @@ def cmd_studio(cfg: Any, args: Any) -> int:
                   f"{sc['always_up_pct']}% | {sc['flat_pct']}% | {sc['ties_pct']}% | {sc['net_bp']:+.1f} |")
         print("  «تساوی» = کندل‌هایی که قیمتشان دقیقاً تغییر نکرد؛ برای هر دو جهت باخت شمرده می‌شوند.")
         print("  اگر ستون مدل از «همیشه بالا» جلوتر نبود، مدل یادگیرنده هم روی این داده لبه ندارد.")
+        print("")
+
+        # سؤال دوم: نه «کدام طرف»، بلکه «آیا حرکت آن‌قدر بزرگ می‌شود که ۱bp هزینه را بپوشاند؟»
+        from .ml import score_move
+
+        print(f"  سؤال دوم: آیا |حرکت| از {args.move_bp:g}bp بیشتر می‌شود؟  (آستانهٔ انتخاب "
+              f"p ≥ {args.move_p:g})")
+        print("  | افق | نمونه | نرخ پایهٔ حرکت بزرگ | مدل انتخاب کرد | دقت در انتخاب | لیفت | AUC "
+              "| میانگین |حرکت| در انتخاب |")
+        print("  | --- | --- | --- | --- | --- | --- | --- | --- |")
+        for h in (1, 2, 3):
+            mv = walk_forward(cands, h, target="move", move_bp=args.move_bp)
+            if not mv.get("ok"):
+                print(f"  | {h} | — | {mv.get('error')} | — | — | — | — | — |")
+                continue
+            sm = score_move(mv["preds"], threshold=args.move_p, move_bp=args.move_bp)
+            print(f"  | {h} | {sm['n']} | {sm['base_pct']}% | {sm['selected']} "
+                  f"({sm['selected_pct']}%) | {sm['precision_pct']}% | {sm['lift_pct']:+.1f} | "
+                  f"{sm['auc']} | {sm['avg_abs_bp_sel']}bp در برابر {sm['avg_abs_bp_all']}bp |")
+        print("  AUC نزدیک ۰.۵ = مدل بزرگی هم چیزی نمی‌بیند؛ بالای ۰.۶ = سیگنال واقعی.")
+        print(f"  اگر لیفت مثبت بود: ./scripts/studio.sh --serve --predictor ml --target move "
+              f"--move-bp {args.move_bp:g} --move-p {args.move_p:g}")
         return 0
 
     models = [m.strip() for m in (getattr(args, "models", None) or "").split(",") if m.strip()]
@@ -523,12 +552,27 @@ def cmd_studio(cfg: Any, args: Any) -> int:
             print("  داده کافی نیست.")
             return 1
         print(f"  مدل یادگیرنده روی {len(probe.candles)} کندل آموزش می‌بیند…", flush=True)
-        ml_table = predict_map(probe.candles, args.horizon)
+        target = getattr(args, "target", "dir")
+        question = ""
+        if target == "move":
+            print(f"  سؤال: آیا حرکت {args.horizon} کندل بعد از {args.move_bp:g}bp بزرگ‌تر می‌شود؟ "
+                  f"(مدل بزرگی) و به کدام سمت؟ (مدل جهت)", flush=True)
+            question = (f"آیا |حرکت| {args.horizon} کندل بعد از {args.move_bp:g}bp بیشتر می‌شود؟ "
+                        f"(آستانهٔ p ≥ {args.move_p:g})")
+        ml_table = predict_map(probe.candles, args.horizon, target=target,
+                               move_bp=args.move_bp, move_p_min=args.move_p)
         if not ml_table:
             print("  نمونهٔ کافی برای آموزش نبود (دست‌کم ~۳۵۰ کندل لازم است).")
             return 1
         if predictor == "ml":
-            print(f"  پیش‌بینی برای {len(ml_table)} کندل آماده شد · منبع تصمیم‌ها: ml")
+            if target == "move":
+                print(f"  {len(ml_table)} کندل از {len(probe.candles)} کندل برای معامله انتخاب شد "
+                      f"(بقیه خنثی‌اند تا هزینه پرداخت نشود) · منبع تصمیم‌ها: ml")
+                if ml_table:
+                    print(f"  مدل: {args.target} · آستانهٔ حرکت {args.move_bp:g}bp · "
+                          f"حداقل احتمال {args.move_p:g}")
+            else:
+                print(f"  پیش‌بینی برای {len(ml_table)} کندل آماده شد · منبع تصمیم‌ها: ml")
         else:
             print(f"  مشاور یادگیرنده برای {len(ml_table)} کندل آماده شد؛ ایجنت زبانی تصمیم نهایی را "
                   "می‌گیرد (منبع: ollama).")
@@ -582,6 +626,8 @@ def cmd_studio(cfg: Any, args: Any) -> int:
                     horizon=args.horizon, flat_bp=args.flat_bp, min_conf=args.min_conf,
                     extra_dirs=logs, skip_frozen=not args.no_skip_frozen,
                     report_dir=report_dir, use_cache=not args.fresh)
+    if predictor == "ml" and getattr(args, "target", "dir") == "move" and ml_table is not None:
+        studio.question_label = question
     if chat is not None and getattr(args, "model", None):
         studio.model_tag = args.model
     if ml_table is not None and predictor == "hybrid":

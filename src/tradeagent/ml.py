@@ -19,6 +19,9 @@ FEATURES = (
     "atr_bp", "vol_ratio", "tick_rate", "tick_ratio", "buy_pressure",
     "spread_bp", "spread_z", "ema20_dist", "ema60_dist",
     "velocity5", "accel", "trend_strength", "sin_hour", "cos_hour",
+    # تیک‌به‌تیک: پرش، تکه‌تکه‌شدن و جریان حجم که در OHLC دیده نمی‌شوند
+    "jump_max_bp", "jump_vs_atr", "jump20_vs_atr", "big_tick_share", "flip_rate",
+    "flow", "flow5", "vwap_dist_bp", "span_ratio", "tick_size_bp",
 )
 
 
@@ -32,7 +35,11 @@ def _vector(feats: dict[str, Any]) -> list[float] | None:
     return row
 
 
-def samples(candles: Sequence[Candle], horizon: int) -> tuple[list[list[float]], list[int | None], list[int]]:
+TARGETS = {"dir": "جهت (بالا/پایین)", "move": "بزرگی حرکت (بیشتر از آستانه)"}
+
+
+def samples(candles: Sequence[Candle], horizon: int, *, target: str = "dir",
+            move_bp: float = 8.0) -> tuple[list[list[float]], list[int | None], list[int]]:
     """(X, y, index) برای هر کندلی که افقش کامل شده است.
 
     y=1 یعنی بالاتر بسته شد، y=0 پایین‌تر، و y=None یعنی دقیقاً بدون تغییر (نمونهٔ آموزش نیست،
@@ -50,7 +57,12 @@ def samples(candles: Sequence[Candle], horizon: int) -> tuple[list[list[float]],
             continue
         move = candles[i + horizon].close - candles[i].close
         xs.append(row)
-        ys.append(None if move == 0.0 else (1 if move > 0 else 0))
+        if target == "move":
+            # «آیا حرکت از آستانه بزرگ‌تر می‌شود؟» — جهتش مهم نیست، اندازه مهم است
+            bp = abs(move) / candles[i].close * 1e4
+            ys.append(1 if bp > move_bp else 0)
+        else:
+            ys.append(None if move == 0.0 else (1 if move > 0 else 0))
         idx.append(i)
     return xs, ys, idx
 
@@ -106,12 +118,13 @@ class Logistic:
 def walk_forward(
     candles: Sequence[Candle], horizon: int, *, min_train: int = 300,
     refit_every: int = 250, margin: float = 0.02,
+    target: str = "dir", move_bp: float = 8.0,
 ) -> dict[str, Any]:
     """آموزش راه‌رونده: برای هر کندل فقط با دادهٔ قبل از خودش پیش‌بینی می‌شود.
 
     margin: فاصله از ۰.۵ که کمتر از آن «خنثی» اعلام می‌شود (دست نگه داشتن، نه حدس زدن).
     """
-    xs, ys, idx = samples(candles, horizon)
+    xs, ys, idx = samples(candles, horizon, target=target, move_bp=move_bp)
     if len(xs) <= min_train + 20:
         return {"ok": False, "error": f"دادهٔ کافی نیست ({len(xs)} نمونه، {min_train + 20} لازم)"}
     model: Logistic | None = None
@@ -128,16 +141,63 @@ def walk_forward(
             train_y = [int(ys[j]) for j in range(k) if ys[j] is not None]
             model = Logistic().fit(train_x, train_y)
         p = model.prob(xs[k])
-        direction = "up" if p > 0.5 + margin else "down" if p < 0.5 - margin else "flat"
+        if target == "move":
+            direction = "flat"                     # مدل بزرگی، جهت نمی‌دهد
+        else:
+            direction = "up" if p > 0.5 + margin else "down" if p < 0.5 - margin else "flat"
         move = candles[idx[k] + horizon].close - candles[idx[k]].close
-        preds.append({"i": idx[k], "p_up": round(p, 4), "direction": direction,
+        preds.append({"i": idx[k], "p_up": round(p, 4), "p_pos": round(p, 4),
+                      "direction": direction, "target": target,
                       "actual_up": bool(ys[k]) if ys[k] is not None else False,
+                      "y": ys[k],
                       "actual_bp": round(move / candles[idx[k]].close * 1e4, 3)})
-    return {"ok": True, "preds": preds, "samples": len(xs), "trained_on": min_train}
+    return {"ok": True, "preds": preds, "samples": len(xs), "trained_on": min_train,
+            "target": target}
+
+
+def auc(preds: Sequence[dict[str, Any]]) -> float:
+    """مساحت زیر ROC برای «آیا مدل بزرگیِ حرکت را از قبل می‌بیند؟» (۰.۵ = سکه)."""
+    rows = [(p["p_pos"], p["y"]) for p in preds if p.get("y") is not None]
+    pos = [x for x, y in rows if y == 1]
+    neg = [x for x, y in rows if y == 0]
+    if not pos or not neg:
+        return 0.5
+    score = 0.0
+    for a in pos:
+        for b in neg:
+            score += 1.0 if a > b else 0.5 if a == b else 0.0
+    return round(score / (len(pos) * len(neg)), 3)
+
+
+def score_move(preds: Sequence[dict[str, Any]], *, threshold: float = 0.6,
+               move_bp: float = 8.0) -> dict[str, Any]:
+    """مدل بزرگی: نرخ پایه، دقتِ انتخاب‌های با اطمینان بالا، و لیفت نسبت به پایه."""
+    rows = [p for p in preds if p.get("y") is not None]
+    if not rows:
+        return {"ok": False}
+    base = sum(int(p["y"]) for p in rows) / len(rows)
+    sel = [p for p in rows if p["p_pos"] >= threshold]
+    hits = sum(int(p["y"]) for p in sel)
+    precision = hits / len(sel) if sel else 0.0
+    return {
+        "ok": True,
+        "n": len(rows),
+        "base_pct": round(100 * base, 1),
+        "selected": len(sel),
+        "selected_pct": round(100 * len(sel) / len(rows), 1),
+        "precision_pct": round(100 * precision, 1),
+        "lift_pct": round(100 * (precision - base), 1) if sel else 0.0,
+        "auc": auc(rows),
+        "avg_abs_bp_all": round(sum(abs(p["actual_bp"]) for p in rows) / len(rows), 2),
+        "avg_abs_bp_sel": round(sum(abs(p["actual_bp"]) for p in sel) / len(sel), 2) if sel else 0.0,
+        "move_bp": move_bp,
+        "threshold": threshold,
+    }
 
 
 def predict_map(candles: Sequence[Candle], horizon: int, *, margin: float = 0.02,
-                min_train: int | None = None) -> dict[int, dict[str, Any]]:
+                min_train: int | None = None, target: str = "dir", move_bp: float = 8.0,
+                move_p_min: float = 0.6) -> dict[int, dict[str, Any]]:
     """همان پیش‌بینی‌های راه‌رونده، به شکلی که استودیو مثل یک قاعده مصرفش می‌کند.
 
     خروجی: ایندکس کندل → {direction, confidence, strength, reason, horizon} با منبع ml.
@@ -145,6 +205,9 @@ def predict_map(candles: Sequence[Candle], horizon: int, *, margin: float = 0.02
     if min_train is None:
         # هرچه داده بیشتر، آموزش اولیه بزرگ‌تر؛ ولی هرگز بیشتر از یک‌چهارم داده
         min_train = max(120, min(300, len(candles) // 4))
+    if target == "move":
+        return _predict_map_move(candles, horizon, min_train=min_train, move_bp=move_bp,
+                                 move_p_min=move_p_min)
     out = walk_forward(candles, horizon, min_train=min_train, margin=margin)
     if not out.get("ok"):
         return {}
@@ -164,6 +227,43 @@ def predict_map(candles: Sequence[Candle], horizon: int, *, margin: float = 0.02
                        if exit_px else f"مدل لجستیک: احتمال بالا {p['p_up']:.2f}"),
             "horizon": horizon,
             "actual_bp": move,
+        }
+    return table
+
+
+def _predict_map_move(candles: Sequence[Candle], horizon: int, *, min_train: int,
+                      move_bp: float, move_p_min: float) -> dict[int, dict[str, Any]]:
+    """دو مدل با هم: یکی می‌گوید «حرکت بزرگ می‌آید؟»، دیگری می‌گوید «به کدام سمت؟».
+
+    تصمیم فقط روی کندل‌هایی ساخته می‌شود که مدل بزرگی احتمال ≥ move_p_min داده باشد؛ بقیه
+    «خنثی» می‌مانند تا هزینهٔ معامله در دقیقه‌های مرده پرداخت نشود.
+    """
+    move_out = walk_forward(candles, horizon, min_train=min_train, target="move", move_bp=move_bp)
+    dir_out = walk_forward(candles, horizon, min_train=min_train, margin=0.0)
+    if not move_out.get("ok") or not dir_out.get("ok"):
+        return {}
+    dir_by_i = {p["i"]: p for p in dir_out["preds"]}
+    table: dict[int, dict[str, Any]] = {}
+    for p in move_out["preds"]:
+        i = p["i"]
+        if p["p_pos"] < move_p_min:
+            continue
+        d = dir_by_i.get(i)
+        if d is None:
+            continue
+        side = "up" if d["p_up"] >= 0.5 else "down"
+        conf = round(min(0.99, 0.4 + (p["p_pos"] - move_p_min) / max(1e-6, 1 - move_p_min) * 0.3
+                         + abs(d["p_up"] - 0.5) * 0.6), 2)
+        table[i] = {
+            "p_up": d["p_up"],
+            "p_move": p["p_pos"],
+            "direction": side,
+            "confidence": conf,
+            "strength": conf,
+            "reason": (f"مدل بزرگی: احتمال حرکت >{move_bp:g}bp برابر {p['p_pos']:.2f} · "
+                       f"مدل جهت: {'صعودی' if side == 'up' else 'نزولی'} ({d['p_up']:.2f})"),
+            "horizon": horizon,
+            "actual_bp": p["actual_bp"],
         }
     return table
 
