@@ -1,0 +1,90 @@
+"""مدل بنیادی (tsfm): منطقِ جدول و احتمال، بدون نیاز به torch روی ماشین تست.
+
+مدل واقعی وزن‌هایش را از HuggingFace می‌گیرد؛ اینجا خودِ forecaster تزریق می‌شود تا همان
+مسیری که در اپ اجرا می‌شود آزموده شود (چندک → احتمال → تصمیم → گزارش).
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from tradeagent.lab import Candle
+from tradeagent.tsfm import BACKENDS, Forecast, prob_up, tsfm_table
+
+
+def candles(n: int = 400) -> list[Candle]:
+    out: list[Candle] = []
+    px = 3600.0
+    for i in range(n):
+        px += 0.4 if i % 3 else -0.3
+        out.append(Candle(t=1_760_000_000 + i * 60, open=px - 0.1, high=px + 0.2,
+                          low=px - 0.2, close=px, ticks=80, volume=80.0))
+    return out
+
+
+def test_prob_up_maps_quantiles_to_a_probability() -> None:
+    assert prob_up(3600.0, 3600.0, 3599.0, 3601.0) == 0.5          # میانه روی قیمت فعلی
+    assert prob_up(3600.0, 3603.0, 3599.0, 3601.0) > 0.9           # میانه خیلی بالاتر
+    assert prob_up(3600.0, 3597.0, 3599.0, 3601.0) < 0.1           # میانه خیلی پایین‌تر
+    assert 0.0 <= prob_up(3600.0, 3600.5, 3599.0, 3601.0) <= 1.0
+
+
+def test_table_is_built_for_every_candle_after_the_context() -> None:
+    cs = candles()
+    ctx = 100
+
+    def fake(windows, horizon):                                     # noqa: ANN001, ANN202
+        out = []
+        for w in windows:
+            last = w[-1].close
+            out.append(Forecast(median=last * (1 + 3e-4), q10=last * (1 - 2e-4),
+                                q90=last * (1 + 8e-4)))             # همیشه صعودی
+        return out
+
+    table = tsfm_table(cs, 3, fake, ctx=ctx, source="chronos")
+    assert table
+    assert min(table) == ctx - 1
+    assert max(table) == len(cs) - 4
+    entry = table[ctx]
+    assert entry["direction"] == "up" and entry["p_up"] > 0.55
+    assert "بازهٔ ۸۰٪" in entry["reason"] and "chronos" in entry["reason"]
+    assert entry["horizon"] == 3
+
+
+def test_min_confidence_turns_weak_forecasts_into_flat() -> None:
+    cs = candles()
+
+    def flatish(windows, horizon):                                  # noqa: ANN001, ANN202
+        return [Forecast(median=w[-1].close, q10=w[-1].close * 0.999,
+                         q90=w[-1].close * 1.001) for w in windows]
+
+    table = tsfm_table(cs, 2, flatish, ctx=60, min_conf=0.2)
+    assert table and all(v["direction"] == "flat" for v in table.values())
+
+
+def test_backend_errors_are_persian_and_actionable() -> None:
+    from tradeagent.tsfm import build_forecaster
+
+    with pytest.raises(RuntimeError, match="بک‌اند ناشناخته"):
+        build_forecaster("gpt-9")
+
+
+def test_unknown_backend_defaults_are_declared() -> None:
+    assert BACKENDS["chronos"]["context"] > 0
+    assert "chronos-forecasting" in BACKENDS["chronos"]["install"]
+    assert "Kronos" in BACKENDS["kronos"]["install"]
+
+
+def test_quantile_tensor_turns_into_one_forecast_per_window() -> None:
+    """شکل خروجی واقعی Chronos-Bolt: (batch, طول افق, چندک) — و ما آخرین قدم را می‌خواهیم."""
+    torch = pytest.importorskip("torch")
+    from tradeagent.tsfm import forecasts_from_quantiles
+
+    q = torch.tensor([[[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]],
+                      [[10.0, 20.0, 30.0], [40.0, 50.0, 60.0]]])
+    out = forecasts_from_quantiles(q)
+    assert len(out) == 2
+    assert (out[0].q10, out[0].median, out[0].q90) == (4.0, 5.0, 6.0)
+    assert out[1].median == 50.0
+    single = forecasts_from_quantiles(q[0:1])
+    assert single[0].median == 5.0

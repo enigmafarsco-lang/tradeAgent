@@ -247,3 +247,50 @@ def test_bench_and_predictor_flags_parse() -> None:
     mv = build_parser().parse_args(["studio", "--predictor", "ml", "--target", "move",
                                     "--move-bp", "6", "--move-p", "0.7"])
     assert mv.target == "move" and mv.move_bp == 6.0 and mv.move_p == 0.7
+
+    tf = build_parser().parse_args(["studio", "--predictor", "tsfm", "--tsfm", "kronos",
+                                    "--tsfm-ctx", "300", "--tsfm-stride", "2",
+                                    "--tsfm-selftest"])
+    assert tf.predictor == "tsfm" and tf.tsfm == "kronos"
+    assert tf.tsfm_ctx == 300 and tf.tsfm_stride == 2 and tf.tsfm_selftest is True
+
+
+def test_bench_can_score_the_pretrained_model(tmp_path, monkeypatch, capsys) -> None:
+    """--bench --predictor tsfm باید جدول مدل بنیادی را چاپ کند، با همان سنجش راه‌رونده."""
+    import json
+
+    from tradeagent import cli, tsfm
+    from tradeagent.tsfm import Forecast
+
+    d = tmp_path / "logs"
+    d.mkdir()
+    base = 1_760_000_000_000
+    px = 3600.0
+    lines = []
+    for sec in range(400 * 60):
+        px += 0.004 if sec % 3 else -0.003
+        for k in range(2):
+            q = px + (k - 0.5) * 0.02
+            lines.append(json.dumps({"ts": (base + sec * 1000 + k * 500) // 1000,
+                                     "bid": round(q - 0.12, 2), "ask": round(q + 0.12, 2), "m1": 1}))
+    (d / "s1_ticks_XAUUSD_i_20261127.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    def fake_build(kind, model=None, device=None):          # noqa: ANN001, ANN202
+        def run(windows, horizon):                          # noqa: ANN001, ANN202
+            return [Forecast(median=w[-1].close * (1 + 2e-4), q10=w[-1].close * 0.9995,
+                             q90=w[-1].close * 1.0005) for w in windows]
+        return run
+
+    monkeypatch.setattr(tsfm, "build_forecaster", fake_build)
+    monkeypatch.setattr(tsfm, "torch_info", lambda: {"ok": True, "device": "cpu",
+                                                     "name": "RTX 4060 (تست)", "torch": "2.x"})
+    from tradeagent.config import Config
+
+    args = cli.build_parser().parse_args(
+        ["studio", "--bench", "--predictor", "tsfm", "--tsfm", "chronos",
+         "--data", str(d), "--symbol", "XAUUSD_i", "--out", str(tmp_path / "var")])
+    cfg = Config({"symbols": ["XAUUSD_i"]}, tmp_path)
+    rc = cli.cmd_studio(cfg, args)
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "مدل بنیادی" in out and "Chronos" in out

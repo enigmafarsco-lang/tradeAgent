@@ -110,9 +110,24 @@ def build_parser() -> argparse.ArgumentParser:
                           help="فقط بگو با این هزینه کدام افق جای سود دارد (بدون تصمیم‌گیری)")
     p_studio.add_argument("--rule", choices=["momentum", "trend"], default="momentum",
                           help="قاعدهٔ جایگزین مدل: momentum (۵ دقیقه) یا trend (۵ و ۱۵ دقیقه هم‌جهت)")
-    p_studio.add_argument("--predictor", choices=["llm", "ml", "hybrid", "rule"], default="llm",
+    p_studio.add_argument("--predictor", choices=["llm", "ml", "hybrid", "rule", "tsfm"],
+                          default="llm",
                           help="چه کسی تصمیم بگیرد: مدل زبانی، مدل یادگیرنده، ترکیبی (یادگیرنده به "
-                               "عنوان مشاور ایجنت)، یا قاعده")
+                               "عنوان مشاور ایجنت)، قاعده، یا مدل بنیادی از پیش آموزش‌دیده (tsfm)")
+    p_studio.add_argument("--tsfm", dest="tsfm", default=None,
+                          choices=["chronos", "kronos"],
+                          help="کدام مدل از پیش آموزش‌دیده: chronos (آمازون، عمومی) یا kronos "
+                               "(مخصوص کندل طلا/سهام)")
+    p_studio.add_argument("--tsfm-model", dest="tsfm_model", default=None,
+                          help="شناسهٔ مدل روی HuggingFace (مثلاً amazon/chronos-bolt-base)")
+    p_studio.add_argument("--tsfm-ctx", dest="tsfm_ctx", type=int, default=None,
+                          help="طول پنجرهٔ ورودی مدل بنیادی (پیش‌فرض: خودِ مدل)")
+    p_studio.add_argument("--tsfm-stride", dest="tsfm_stride", type=int, default=1,
+                          help="هر چند کندل یک‌بار از مدل بپرس (۲ = سریع‌تر ولی درشت‌تر)")
+    p_studio.add_argument("--tsfm-device", dest="tsfm_device", default=None,
+                          help="cpu یا cuda (پیش‌فرض: خودکار — اگر کارت هست، cuda)")
+    p_studio.add_argument("--tsfm-selftest", dest="tsfm_selftest", action="store_true",
+                          help="فقط نصب/کارت/سرعت مدل بنیادی را امتحان کن و برگرد")
     p_studio.add_argument("--bench", action="store_true",
                           help="بدون مدل زبانی: افق ۱ تا ۳ را با مدل یادگیرنده و مبناها بسنج")
     p_studio.add_argument("--target", choices=["dir", "move"], default="dir",
@@ -405,6 +420,30 @@ def cmd_studio(cfg: Any, args: Any) -> int:
     # همیشه همان‌جا که git می‌بیند (خودِ فایل‌ها gitignore شده‌اند تا ناخواسته کامیت نشوند)
     report_dir = cfg.root / "reports" / "studio"
 
+    if getattr(args, "tsfm_selftest", False):
+        from .tsfm import BACKENDS, selftest, torch_info
+
+        info = torch_info()
+        print(f"  torch: {'آماده' if info.get('ok') else info.get('why')} · دستگاه: "
+              f"{info.get('name')} ({info.get('device')})")
+        if not info.get("ok"):
+            print(f"  نصب: {BACKENDS['chronos']['install']}")
+            return 1
+        kind = getattr(args, "tsfm", None) or "chronos"
+        print(f"  بار کردن {BACKENDS[kind]['label']} …", flush=True)
+        try:
+            st = selftest(kind, getattr(args, "tsfm_model", None), args.horizon)
+        except Exception as exc:                        # noqa: BLE001
+            print(f"  نشد: {exc}")
+            print(f"  نصب لازم: {BACKENDS[kind]['install']}")
+            return 1
+        print(f"  بارگذاری {st['load_sec']}s · هر پیش‌بینی {st['forecast_sec']}s · "
+              f"دستگاه {st['torch'].get('name')}")
+        print(f"  نمونه: {st['forecast']}")
+        print("  حالا: ./scripts/studio.sh --bench --data ~/trade-mcp/logs --predictor tsfm "
+              f"--tsfm {kind}")
+        return 0
+
     if getattr(args, "doctor", False):
         from .llm import LLMAdvisor
         from .llmdiag import best_url, diagnose, format_report, verdict
@@ -555,6 +594,52 @@ def cmd_studio(cfg: Any, args: Any) -> int:
               "نجاتت نمی‌دهد؛ راه‌های واقعی: افق بزرگ‌تر یا هزینهٔ کمتر.")
         print(f"  اگر لیفت مثبت بود: ./scripts/studio.sh --serve --predictor ml --target move "
               f"--move-bp {args.move_bp:g} --move-p {args.move_p:g}")
+        print("")
+
+        # مدل بنیادی از پیش آموزش‌دیده — همان سنجش، مدل دیگر
+        want_tsfm = bool(getattr(args, "tsfm", None)) or args.predictor == "tsfm"
+        if want_tsfm:
+            from .tsfm import BACKENDS, build_forecaster, torch_info, tsfm_table
+
+            kind = getattr(args, "tsfm", None) or "chronos"
+            info = torch_info()
+            if not info.get("ok"):
+                print(f"  مدل بنیادی: {info.get('why')} → نصب: {BACKENDS[kind]['install']}")
+                return 0
+            print(f"  مدل بنیادی {BACKENDS[kind]['label']} روی {info.get('name')} "
+                  f"({info.get('device')}) · zero-shot، بدون آموزش روی این داده")
+            try:
+                forecaster = build_forecaster(kind, getattr(args, "tsfm_model", None),
+                                              getattr(args, "tsfm_device", None))
+            except Exception as exc:                    # noqa: BLE001
+                print(f"  مدل بار نشد: {exc}")
+                print(f"  نصب: {BACKENDS[kind]['install']}")
+                return 0
+            ctx = getattr(args, "tsfm_ctx", None) or BACKENDS[kind]["context"]
+            print("  | افق | نمونه | مدل بنیادی | همیشه بالا | خنثی | خالص bp | ثانیه |")
+            print("  | --- | --- | --- | --- | --- | --- | --- |")
+            for h in (1, 2, 3):
+                t0 = time.time()
+                try:
+                    tbl = tsfm_table(cands, h, forecaster, ctx=ctx,
+                                     stride=max(1, getattr(args, "tsfm_stride", 1)),
+                                     source=kind)
+                except RuntimeError as exc:
+                    print(f"  | {h} | — | {exc} | — | — | — | — |")
+                    break
+                if not tbl:
+                    print(f"  | {h} | — | پنجرهٔ کافی نیست ({ctx} لازم) | — | — | — | — |")
+                    continue
+                preds = [{"i": i, "direction": v["direction"], "p_up": v["p_up"],
+                          "actual_up": (cands[i + h].close > cands[i].close),
+                          "actual_bp": v.get("actual_bp", 0.0)} for i, v in tbl.items()]
+                sc = score(preds, cands, h, args.cost_bp)
+                secs = round(time.time() - t0, 1)
+                print(f"  | {h} | {sc['n']} | **{sc['hit_pct']}%** ({sc['directional']} تصمیم) | "
+                      f"{sc['always_up_pct']}% | {sc['flat_pct']}% | {sc['net_bp']:+.1f} | {secs} |")
+            print("  همان دیوار ریاضی بالا برای این مدل هم برقرار است: دقتِ لازم عوض نمی‌شود.")
+            print(f"  برای دیدن در اپ: ./scripts/studio.sh --serve --predictor tsfm --tsfm {kind}")
+            return 0
         return 0
 
     models = [m.strip() for m in (getattr(args, "models", None) or "").split(",") if m.strip()]
@@ -631,8 +716,58 @@ def cmd_studio(cfg: Any, args: Any) -> int:
             print(f"  مشاور یادگیرنده برای {len(ml_table)} کندل آماده شد؛ ایجنت زبانی تصمیم نهایی را "
                   "می‌گیرد (منبع: ollama).")
 
+    tsfm_kind = ""
+    if predictor == "tsfm":
+        from .tsfm import BACKENDS, build_forecaster, torch_info, tsfm_table
+
+        tsfm_kind = getattr(args, "tsfm", None) or "chronos"
+        info = torch_info()
+        if not info.get("ok"):
+            print(f"  مدل بنیادی آماده نیست: {info.get('why')}")
+            print(f"  نصب: {BACKENDS[tsfm_kind]['install']}")
+            print("  یا با --predictor ml روی مدل یادگیرندهٔ خودی بمان.")
+            return 1
+        print(f"  دستگاه: {info.get('name')} ({info.get('device')}) · torch {info.get('torch')}")
+        probe = Studio(root, symbol, out_dir, chat=None, step_min=args.step_min,
+                       horizon=args.horizon, extra_dirs=logs, skip_frozen=not args.no_skip_frozen)
+        if not probe.ensure_data():
+            print("  داده کافی نیست.")
+            return 1
+        ctx = getattr(args, "tsfm_ctx", None) or BACKENDS[tsfm_kind]["context"]
+        label = BACKENDS[tsfm_kind]["label"]
+        print(f"  بار کردن {label} …", flush=True)
+        try:
+            forecaster = build_forecaster(tsfm_kind, getattr(args, "tsfm_model", None),
+                                          getattr(args, "tsfm_device", None))
+        except Exception as exc:                        # noqa: BLE001
+            print(f"  مدل بار نشد: {exc}")
+            print(f"  نصب: {BACKENDS[tsfm_kind]['install']}")
+            return 1
+        total_preview = max(1, (len(probe.candles) - ctx - args.horizon) // max(1, args.tsfm_stride))
+        started = time.time()
+
+        def _progress(done: int, total: int) -> None:
+            if total and (done % max(1, total // 10) < 16 or done >= total):
+                rate = done / max(1e-9, time.time() - started)
+                left = (total - done) / rate if rate else 0
+                print(f"  پیشرفت: {done}/{total} · {rate:.1f} پنجره در ثانیه · "
+                      f"~{left / 60:.1f} دقیقه مانده", flush=True)
+
+        try:
+            ml_table = tsfm_table(probe.candles, args.horizon, forecaster, ctx=ctx,
+                                  stride=max(1, args.tsfm_stride), min_conf=args.min_conf,
+                                  source=tsfm_kind, progress=_progress)
+        except RuntimeError as exc:
+            print(f"  {exc}")
+            return 1
+        if not ml_table:
+            print(f"  پنجرهٔ کافی نبود: {len(probe.candles)} کندل داری و {ctx + args.horizon} لازم است.")
+            return 1
+        print(f"  {len(ml_table)} پیش‌بینی از {label} در {time.time() - started:.0f} ثانیه · "
+              f"منبع تصمیم‌ها: {tsfm_kind}")
+
     chat = None
-    if not args.no_llm and predictor != "ml":
+    if not args.no_llm and predictor not in ("ml", "tsfm"):
         # استودیو روی دادهٔ آفلاین با مدل محلی تصمیم می‌گیرد؛ مسیر gemini مال چرخهٔ زنده است
         cfg.set("llm.provider", "ollama")
         if args.model:
@@ -687,6 +822,19 @@ def cmd_studio(cfg: Any, args: Any) -> int:
     if ml_table is not None and predictor == "hybrid":
         studio.ml_hint = {i: {"p_up": v.get("p_up"), "direction": v["direction"]}
                           for i, v in ml_table.items()}
+
+    if ml_table is not None and predictor == "tsfm":
+        def _tsfm(i: int) -> dict[str, Any]:
+            hit = ml_table.get(i)
+            if hit is None:
+                return {"direction": "flat", "strength": 0.0, "confidence": 0.0,
+                        "reason": "بیرون از پنجرهٔ مدل", "horizon": args.horizon}
+            return dict(hit)
+        studio.rule = _tsfm
+        studio.rule_source = tsfm_kind
+        studio.model_tag = tsfm_kind
+        studio.start_index = min(ml_table)
+        studio.question_label = f"پیش‌بینی {tsfm_kind} برای {args.horizon} کندل بعد (zero-shot)"
 
     if ml_table is not None and predictor == "ml":
         def _ml(i: int) -> dict[str, Any]:
