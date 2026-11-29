@@ -504,8 +504,7 @@ def cmd_studio(cfg: Any, args: Any) -> int:
         print(f"  اپ آماده است: {url}")
         print("  دکمه‌های «قدم بعد / ۵ قدم / تا آخر» ایجنت را جلو می‌برند.")
         print(f"  گزارش بازبینی: {url}/review.md  (دکمهٔ 📄 بالای چارت)")
-        print(f"  برای پوش: {report_dir / 'review.md'}  ·  "
-              f"git add reports/studio && git commit -m review && git push")
+        print(f"  گزارش: {report_dir / 'review.md'}  ·  برای پوش: ./scripts/review-push.sh")
         print("  " + "─" * 40)
         if not args.no_open:
             try:
@@ -532,6 +531,8 @@ def cmd_studio(cfg: Any, args: Any) -> int:
                     time.sleep(3600)
             except KeyboardInterrupt:
                 print("\n  بسته شد.")
+                if (report_dir / "review.md").exists():
+                    print(f"  برای پوش گزارش: ./scripts/review-push.sh")
                 return 0
 
     result = studio.walk(limit=args.limit, progress=progress)
