@@ -255,6 +255,12 @@ def test_bench_and_predictor_flags_parse() -> None:
     assert tf.tsfm_ctx == 300 and tf.tsfm_stride == 2 and tf.tsfm_selftest is True
     assert tf.tsfm_horizons == "1,2,3"          # افق‌های آزمون مدل بنیادی
 
+    zoo = build_parser().parse_args(["studio", "--bench", "--predictor", "tsfm", "--tsfm", "all",
+                                     "--tsfm-horizons", "3,15", "--tsfm-margin", "0.65"])
+    assert zoo.tsfm == "all" and zoo.tsfm_margin == 0.65
+    listing = build_parser().parse_args(["studio", "--tsfm-list"])
+    assert listing.tsfm_list is True
+
 
 def test_bench_can_score_the_pretrained_model(tmp_path, monkeypatch, capsys) -> None:
     """--bench --predictor tsfm باید جدول مدل بنیادی را چاپ کند، با همان سنجش راه‌رونده."""
@@ -283,6 +289,7 @@ def test_bench_can_score_the_pretrained_model(tmp_path, monkeypatch, capsys) -> 
         return run
 
     monkeypatch.setattr(tsfm, "build_forecaster", fake_build)
+    monkeypatch.setattr(tsfm, "installed", lambda kind: (True, "تست"))
     monkeypatch.setattr(tsfm, "torch_info", lambda: {"ok": True, "device": "cpu",
                                                      "name": "RTX 4060 (تست)", "torch": "2.x"})
     from tradeagent.config import Config
@@ -294,4 +301,5 @@ def test_bench_can_score_the_pretrained_model(tmp_path, monkeypatch, capsys) -> 
     rc = cli.cmd_studio(cfg, args)
     out = capsys.readouterr().out
     assert rc == 0
-    assert "مدل بنیادی" in out and "Chronos" in out
+    assert "دقت جهت‌دار" in out and "لازم برای سربه‌سر" in out
+    assert "| chronos |" in out                     # ردیف مدل، با نام خودش

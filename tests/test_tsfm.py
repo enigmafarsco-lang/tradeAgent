@@ -63,10 +63,38 @@ def test_min_confidence_turns_weak_forecasts_into_flat() -> None:
 
 
 def test_backend_errors_are_persian_and_actionable() -> None:
-    from tradeagent.tsfm import build_forecaster
+    from tradeagent.tsfm import build_forecaster, spec
 
-    with pytest.raises(RuntimeError, match="بک‌اند ناشناخته"):
+    with pytest.raises(RuntimeError, match="مدل ناشناخته"):
         build_forecaster("gpt-9")
+    with pytest.raises(RuntimeError, match="مدل ناشناخته"):
+        spec("gpt-9")
+
+
+def test_the_zoo_lists_every_model_with_an_install_line() -> None:
+    from tradeagent.tsfm import ZOO
+
+    assert set(ZOO) >= {"chronos", "chronos-base", "chronos2", "timesfm", "moirai", "moment",
+                        "kronos"}
+    for kid, sp in ZOO.items():
+        assert sp["install"].startswith("./scripts/install-tsfm.sh"), kid
+        assert sp["model"] and sp["label"] and sp["context"] > 0
+        assert sp["family"] in {"chronos", "timesfm", "moirai", "moment", "kronos"}
+    assert len({sp["model"] for sp in ZOO.values()}) == len(ZOO)   # هیچ مدل تکراری نیست
+
+
+def test_install_state_of_a_model_nobody_installed(tmp_path, monkeypatch) -> None:
+    from tradeagent import tsfm
+
+    ok, why = tsfm.installed("timesfm")
+    assert isinstance(ok, bool) and isinstance(why, str)
+
+    monkeypatch.setattr(tsfm, "MODEL_CACHE", tmp_path / "tsfm")
+    assert tsfm.has_weights("amazon/chronos-bolt-small") is False
+    d = tsfm.model_dir("amazon/chronos-bolt-small")
+    d.mkdir(parents=True)
+    (d / "model.safetensors").write_text("x", encoding="utf-8")
+    assert tsfm.has_weights("amazon/chronos-bolt-small") is True
 
 
 def test_unknown_backend_defaults_are_declared() -> None:
@@ -111,13 +139,13 @@ def test_local_weights_are_preferred_over_huggingface(tmp_path, monkeypatch) -> 
             return "pipe"
 
     monkeypatch.setattr(chronos.BaseChronosPipeline, "from_pretrained", FakePipe.from_pretrained)
-    tsfm._chronos_forecaster(None, "cpu")
+    tsfm._chronos_forecaster(tsfm.ZOO["chronos"], None, "cpu")
     assert seen["name"] == str(local)
     assert seen["kw"].get("local_files_only") is True
 
     # بدون پوشهٔ محلی، همان شناسهٔ huggingface باید برود
     (local / "config.json").unlink()
-    tsfm._chronos_forecaster(None, "cpu")
+    tsfm._chronos_forecaster(tsfm.ZOO["chronos"], None, "cpu")
     assert seen["name"] == "amazon/chronos-bolt-small"
     assert "local_files_only" not in seen["kw"]
 

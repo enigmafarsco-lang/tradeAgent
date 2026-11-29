@@ -59,45 +59,74 @@ else:
     print("   ⚠ روی CPU هستیم؛ برای GPU درایور NVIDIA را چک کن (nvidia-smi).")
 PYEOF
 
-if [ "$WHAT" = "chronos" ] || [ "$WHAT" = "both" ]; then
-  echo "── نصب chronos-forecasting ──────────────────────────────────────"
-  "$PY" -c "import chronos" 2>/dev/null || pip_install "chronos-forecasting>=1.5"
+# کدام بسته و کدام وزن‌ها؟ هر مدل جدا نصب و جدا سنجیده می‌شود.
+PIP_PKG=""
+WEIGHTS=""
+CLONE_KRONOS=0
+case "$WHAT" in
+  chronos)      PIP_PKG="chronos-forecasting>=1.5"; WEIGHTS="amazon/chronos-bolt-small" ;;
+  chronos-base) PIP_PKG="chronos-forecasting>=1.5"; WEIGHTS="amazon/chronos-bolt-base" ;;
+  chronos2)     PIP_PKG="chronos-forecasting>=1.5"; WEIGHTS="amazon/chronos-2" ;;
+  timesfm)      PIP_PKG="timesfm[torch]";            WEIGHTS="google/timesfm-2.5-200m-pytorch" ;;
+  # این دو بسته نسخه‌های قدیمی numpy/transformers را زورکی پایین می‌آورند و مدل‌های
+  # قبلی را می‌شکنند؛ پس بدون وابستگی نصب می‌شوند و وابستگی مشترک پایین‌تر پین می‌شود.
+  moirai)       PIP_PKG="--no-deps uni2ts";          PIP_EXTRA_PKGS="gluonts lightning"
+                WEIGHTS="Salesforce/moirai-1.0-R-small" ;;
+  moment)       PIP_PKG="--no-deps momentfm";         WEIGHTS="AutonLab/MOMENT-1-large" ;;
+  kronos)       CLONE_KRONOS=1; WEIGHTS="NeoQuasar/Kronos-small NeoQuasar/Kronos-Tokenizer-base" ;;
+  both)         PIP_PKG="chronos-forecasting>=1.5"; WEIGHTS="amazon/chronos-bolt-small"
+                CLONE_KRONOS=1 ;;
+  *) echo "مدل ناشناخته: $WHAT"; echo "یکی از: chronos chronos-base chronos2 timesfm moirai moment kronos both"; exit 2 ;;
+esac
 
-  # venv با --system-site-packages ساخته می‌شود، پس numpy تازه روی numpy 1.26 سیستم سوار
-  # می‌شود و scipy سیستمی با «cannot import name 'Inf'» می‌ترکد. numpy 1.x را برمی‌گردانیم
-  # و pandas را هم در شاخهٔ ۲ نگه می‌داریم (chronos با pandas 3 آزمایش نشده).
-  NEED_FIX="$("$PY" - <<'PYEOF' 2>/dev/null || echo 1
-import numpy
-print(1 if int(numpy.__version__.split(".")[0]) >= 2 else 0)
-PYEOF
-)"
-  if [ "$NEED_FIX" = "1" ]; then
-    echo "── برگرداندن numpy به ۱.x (سازگاری با scipy سیستمی) ─────────────"
-    pip_install "numpy<2" "pandas<3"
-  fi
+if [ -n "$PIP_PKG" ]; then
+  echo "── نصب $PIP_PKG ─────────────────────────────────────────────────"
+  # shellcheck disable=SC2086
+  pip_install $PIP_PKG
+fi
+if [ -n "${PIP_EXTRA_PKGS:-}" ]; then
+  # shellcheck disable=SC2086
+  pip_install $PIP_EXTRA_PKGS
 fi
 
-if [ "$WHAT" = "kronos" ] || [ "$WHAT" = "both" ]; then
+if [ "$CLONE_KRONOS" = "1" ]; then
   echo "── گرفتن مخزن Kronos ────────────────────────────────────────────"
   if [ ! -d "$HOME/Kronos/model" ]; then
     git clone --depth 1 https://github.com/shiyu-coder/Kronos.git "$HOME/Kronos"
   fi
-  pip_install -r "$HOME/Kronos/requirements.txt"
+  "$PY" -c "import einops, safetensors" 2>/dev/null || \
+    pip_install einops safetensors "huggingface_hub<1"
   echo "   (KRONOS_PATH پیش‌فرض ~/Kronos است؛ اگر جای دیگری بردی ست کن)"
 fi
 
-if [ "$WHAT" = "chronos" ] || [ "$WHAT" = "both" ]; then
+# venv با --system-site-packages ساخته می‌شود، پس numpy تازه روی numpy 1.26 سیستم سوار
+# می‌شود و scipy سیستمی با «cannot import name 'Inf'» می‌ترکد. numpy 1.x را برمی‌گردانیم.
+echo "── پین کردن پشتهٔ مشترک (تا نصب یک مدل، مدل قبلی را نشکند) ──────"
+pip_install "numpy>=1.26.4,<2" "pandas<3" "transformers<6,>=4.41" "huggingface_hub>=0.28" || true
+
+NEED_FIX="$("$PY" - <<'PYEOF' 2>/dev/null || echo 1
+import numpy
+print(1 if int(numpy.__version__.split(".")[0]) >= 2 else 0)
+PYEOF
+)"
+if [ "$NEED_FIX" = "1" ]; then
+  echo "── برگرداندن numpy به ۱.x (سازگاری با scipy سیستمی) ─────────────"
+  pip_install "numpy<2" "pandas<3"
+fi
+
+if [ -n "$WEIGHTS" ]; then
   echo "── وزن‌های مدل (بدون hub، با curl تا پروکسی SOCKS هم کار کند) ────"
-  MODEL_ID="${TSFM_MODEL:-amazon/chronos-bolt-small}"
-  DEST_DIR="${TRADEAGENT_TSFM_CACHE:-$HOME/.cache/tradeagent/tsfm}/${MODEL_ID//\//__}"
-  if [ -s "$DEST_DIR/config.json" ]; then
-    echo "   از قبل هست: $DEST_DIR"
-  else
-    ./scripts/fetch-tsfm-model.sh "$MODEL_ID" || {
-      echo "   ⚠ دانلود نشد. یک‌بار دستی امتحان کن:"
-      echo "     TSFM_PROXY=socks5h://127.0.0.1:10808 ./scripts/fetch-tsfm-model.sh"
-    }
-  fi
+  for repo in $WEIGHTS; do
+    DEST_DIR="${TRADEAGENT_TSFM_CACHE:-$HOME/.cache/tradeagent/tsfm}/${repo//\//__}"
+    if [ -s "$DEST_DIR/config.json" ] || [ -s "$DEST_DIR/model.ckpt" ]; then
+      echo "   از قبل هست: $DEST_DIR"
+    else
+      TSFM_MODEL="$repo" ./scripts/fetch-tsfm-model.sh || {
+        echo "   ⚠ دانلود $repo نشد. یک‌بار دستی:"
+        echo "     TSFM_PROXY=socks5h://127.0.0.1:10808 ./scripts/fetch-tsfm-model.sh $repo"
+      }
+    fi
+  done
 fi
 
 echo "── آزمون سالم بودن زنجیرهٔ واردات ───────────────────────────────"
@@ -111,7 +140,4 @@ PYEOF
 
 echo "── آزمون: کارت، سرعت، یک پیش‌بینی واقعی ─────────────────────────"
 export PYTHONPATH="src${PYTHONPATH:+:$PYTHONPATH}"
-if [ "$WHAT" = "kronos" ]; then
-  exec "$PY" -m tradeagent.cli studio --tsfm-selftest --tsfm kronos
-fi
-exec "$PY" -m tradeagent.cli studio --tsfm-selftest --tsfm chronos
+exec "$PY" -m tradeagent.cli studio --tsfm-selftest --tsfm "$WHAT"

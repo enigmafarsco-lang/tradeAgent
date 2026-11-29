@@ -1,15 +1,17 @@
 """مدل‌های بنیادی سری‌زمانی (pretrained) — هوش مصنوعیِ از پیش آموزش‌دیده، نه رگریشن دستی.
 
-دو خانوادهٔ واقعی که روی همین ماشین (RTX 4060) اجرا می‌شوند:
+هر مدل اینجا واقعی است: وزن‌های منتشرشده، صفر آموزش روی دادهٔ کاربر (zero-shot). سنجش همان
+سنجش راه‌روندهٔ بقیهٔ موتور است، پس هر مدلی که اضافه شود در همان جدول با همان دیوار ریاضی
+می‌نشیند و ادعا لازم نیست.
 
-* **Chronos-Bolt** (amazon/chronos-bolt-small، ۴۸M) — `pip install chronos-forecasting`؛
-  ورودی سری قیمت، خروجی چندک (quantile) برای N کندل بعد. عمومی است ولی روی صدها میلیون
-  سری آموزش دیده و zero-shot کار می‌کند: هیچ آموزش روی دادهٔ طلا لازم نیست.
-* **Kronos** (NeoQuasar/Kronos-small، ۲۴.۷M) — مدل بنیادی مخصوص کندل (AAAI 2026)؛ روی
-  ۱۲ میلیارد کندل از ۴۵ بورس آموزش دیده. ورودی OHLCV، خروجی مسیر قیمت.
+    ./scripts/studio.sh --bench --data ~/trade-mcp/logs --predictor tsfm --tsfm timesfm
 
-هیچ‌کدام «جواب سحرآمیز» نیستند: سنجش همان سنجش راه‌روندهٔ بقیهٔ موتور است. مزیتشان این است
-که با دو روز دادهٔ تو هم کار می‌کنند، چون از قبل آموزش دیده‌اند.
+خانواده‌ها:
+* **Chronos / Chronos-Bolt / Chronos-2** (آمازون) — `pip install chronos-forecasting`
+* **TimesFM 2.5** (گوگل، ۲۰۰M) — `pip install "timesfm[torch]"`
+* **Moirai** (سیلزفورس، uni2ts) — `pip install uni2ts`
+* **MOMENT** (CMU، momentfm) — `pip install momentfm`
+* **Kronos** (مخصوص کندل، AAAI 2026) — مخزن گیت‌هاب
 """
 
 from __future__ import annotations
@@ -23,21 +25,75 @@ from typing import Any, Callable, Sequence
 
 from .lab import Candle
 
-#: بک‌اند → (شناسهٔ مدل پیش‌فرض، توضیح، اندازهٔ context)
-BACKENDS: dict[str, dict[str, Any]] = {
+#: شناسه → مشخصات مدل. هر کدام را می‌شود جدا نصب و جدا سنجید.
+ZOO: dict[str, dict[str, Any]] = {
     "chronos": {
+        "family": "chronos",
         "model": "amazon/chronos-bolt-small",
         "label": "Chronos-Bolt small (۴۸M، آمازون)",
+        "params": "48M",
         "context": 256,
-        "install": "./scripts/install-tsfm.sh",
+        "pip": "chronos-forecasting",
+        "install": "./scripts/install-tsfm.sh chronos",
+    },
+    "chronos-base": {
+        "family": "chronos",
+        "model": "amazon/chronos-bolt-base",
+        "label": "Chronos-Bolt base (۲۰۵M، آمازون)",
+        "params": "205M",
+        "context": 512,
+        "pip": "chronos-forecasting",
+        "install": "./scripts/install-tsfm.sh chronos-base",
+    },
+    "chronos2": {
+        "family": "chronos",
+        "model": "amazon/chronos-2",
+        "label": "Chronos-2 (۱۲۰M، آمازون)",
+        "params": "120M",
+        "context": 512,
+        "pip": "chronos-forecasting",
+        "install": "./scripts/install-tsfm.sh chronos2",
+    },
+    "timesfm": {
+        "family": "timesfm",
+        "model": "google/timesfm-2.5-200m-pytorch",
+        "label": "TimesFM 2.5 (۲۰۰M، گوگل)",
+        "params": "200M",
+        "context": 512,
+        "pip": "timesfm[torch]",
+        "install": "./scripts/install-tsfm.sh timesfm",
+    },
+    "moirai": {
+        "family": "moirai",
+        "model": "Salesforce/moirai-1.0-R-small",
+        "label": "Moirai 1.0-R small (۱۱M، سیلزفورس)",
+        "params": "11M",
+        "context": 256,
+        "pip": "uni2ts",
+        "install": "./scripts/install-tsfm.sh moirai",
+    },
+    "moment": {
+        "family": "moment",
+        "model": "AutonLab/MOMENT-1-large",
+        "label": "MOMENT-1 large (۳۸۵M، CMU)",
+        "params": "385M",
+        "context": 512,
+        "pip": "momentfm",
+        "install": "./scripts/install-tsfm.sh moment",
     },
     "kronos": {
+        "family": "kronos",
         "model": "NeoQuasar/Kronos-small",
         "label": "Kronos small (۲۴.۷M، مخصوص کندل)",
+        "params": "24.7M",
         "context": 400,
+        "pip": None,
         "install": "./scripts/install-tsfm.sh kronos",
     },
 }
+
+#: سازگاری با کد/تست قبلی
+BACKENDS = ZOO
 
 QUANTILES = (0.1, 0.5, 0.9)
 
@@ -49,6 +105,30 @@ MODEL_CACHE = Path(os.environ.get("TRADEAGENT_TSFM_CACHE",
 def model_dir(model_id: str) -> Path:
     """پوشهٔ وزن‌های یک مدل: ~/.cache/tradeagent/tsfm/amazon__chronos-bolt-small"""
     return MODEL_CACHE / model_id.replace("/", "__")
+
+
+def spec(kind: str) -> dict[str, Any]:
+    """مشخصات یک مدل از باغ‌وحش؛ کلید ناشناخته خطای فارسی می‌دهد."""
+    key = (kind or "chronos").lower()
+    if key not in ZOO:
+        raise RuntimeError(f"مدل ناشناخته: {kind} — یکی از: {', '.join(ZOO)}")
+    return ZOO[key]
+
+
+WEIGHT_FILES = ("config.json", "model.ckpt", "model.safetensors", "weights.pth")
+
+
+def has_weights(model_id: str) -> bool:
+    """آیا وزن‌های این مدل از قبل روی دیسک هست؟ (هر خانواده اسم فایل خودش را دارد)"""
+    local = model_dir(model_id)
+    return any((local / name).exists() for name in WEIGHT_FILES)
+
+
+def _local_or_id(model_id: str) -> tuple[str, dict[str, Any]]:
+    """اگر وزن‌ها از قبل دانلود شده‌اند، مسیر محلی + local_files_only."""
+    if has_weights(model_id):
+        return str(model_dir(model_id)), {"local_files_only": True}
+    return model_id, {}
 
 
 def torch_info() -> dict[str, Any]:
@@ -67,6 +147,26 @@ def torch_info() -> dict[str, Any]:
                 "torch": getattr(torch, "__version__", "?")}
 
 
+def installed(kind: str) -> tuple[bool, str]:
+    """آیا بستهٔ این مدل نصب است؟ (وزن‌ها ممکن است بعداً دانلود شوند)"""
+    key = (kind or "").lower()
+    try:
+        sp = spec(key)
+    except RuntimeError as exc:
+        return False, str(exc)
+    family = sp["family"]
+    module = {"chronos": "chronos", "timesfm": "timesfm", "moirai": "uni2ts",
+              "moment": "momentfm", "kronos": None}[family]
+    if module is None:
+        root = Path(os.environ.get("KRONOS_PATH", "~/Kronos")).expanduser()
+        return (root / "model").is_dir(), f"KRONOS_PATH={root}"
+    try:
+        __import__(module)
+    except Exception as exc:                       # noqa: BLE001
+        return False, f"{module} نصب نیست ({type(exc).__name__})"
+    return True, f"{module} نصب است"
+
+
 def _f(z: float) -> float:
     return 1.0 / (1.0 + math.exp(-max(-30.0, min(30.0, z))))
 
@@ -74,23 +174,7 @@ def _f(z: float) -> float:
 def prob_up(last_close: float, median: float, q10: float, q90: float) -> float:
     """از چندک‌ها احتمال بالا رفتن را درمی‌آورد: میانگین = میانه، پهنای ۸۰٪ ≈ ۲.۵۶σ."""
     spread = max(1e-9, (q90 - q10) / 2.5631)
-    # احتمال اینکه قیمت نهایی بالای قیمت فعلی باشد
     return round(_f((median - last_close) / spread), 4)
-
-
-def forecasts_from_quantiles(quantiles: Any) -> list[Forecast]:
-    """(batch, طول افق, تعداد چندک) → یک Forecast برای هر پنجره، از آخرین قدم افق.
-
-    ترتیب چندک‌ها همان ترتیب QUANTILES است: ۰.۱ ، ۰.۵ ، ۰.۹.
-    """
-    out: list[Forecast] = []
-    for q in quantiles:
-        q = q.detach().cpu() if hasattr(q, "detach") else q
-        while getattr(q, "dim", lambda: 0)() == 3:          # (1, h, q) → (h, q)
-            q = q[0]
-        row = q[-1]
-        out.append(Forecast(median=float(row[1]), q10=float(row[0]), q90=float(row[2])))
-    return out
 
 
 @dataclass
@@ -103,20 +187,43 @@ class Forecast:
         return {"median": self.median, "q10": self.q10, "q90": self.q90}
 
 
-def _chronos_forecaster(model: str | None, device: str | None) -> Callable[..., list[Forecast]]:
+def _empirical_band(closes: Sequence[float], horizon: int, median: float) -> tuple[float, float]:
+    """مدل‌هایی که فقط «نقطه» می‌دهند باند ندارند؛ باند را از نوسان واقعی اخیر بازار می‌سازیم."""
+    steps = []
+    for k in range(max(1, len(closes) - horizon)):
+        a, b = closes[k], closes[k + horizon]
+        if a:
+            steps.append((b - a) / a)
+    if not steps:
+        return median, median
+    mean = sum(steps) / len(steps)
+    var = sum((s - mean) ** 2 for s in steps) / len(steps)
+    sd = math.sqrt(var) * closes[-1]
+    return median - 1.2816 * sd, median + 1.2816 * sd
+
+
+def forecasts_from_quantiles(quantiles: Any) -> list[Forecast]:
+    """(batch, طول افق, تعداد چندک) → یک Forecast برای هر پنجره، از آخرین قدم افق."""
+    out: list[Forecast] = []
+    for q in quantiles:
+        q = q.detach().cpu() if hasattr(q, "detach") else q
+        while getattr(q, "dim", lambda: 0)() == 3:
+            q = q[0]
+        row = q[-1]
+        out.append(Forecast(median=float(row[1]), q10=float(row[0]), q90=float(row[2])))
+    return out
+
+
+def _chronos_forecaster(sp: dict[str, Any], model: str | None,
+                        device: str | None) -> Callable[..., list[Forecast]]:
     import torch                                       # noqa: PLC0415
     from chronos import BaseChronosPipeline            # noqa: PLC0415
 
-    name = model or BACKENDS["chronos"]["model"]
+    name = model or sp["model"]
     dev = device or torch_info().get("device", "cpu")
     dtype = torch.bfloat16 if dev.startswith("cuda") else torch.float32
-    local = model_dir(name)
-    if (local / "config.json").exists():
-        # وزن‌ها از قبل با scripts/fetch-tsfm-model.sh دانلود شده‌اند: هیچ تماسی با اینترنت
-        pipe = BaseChronosPipeline.from_pretrained(str(local), device_map=dev, torch_dtype=dtype,
-                                                   local_files_only=True)
-    else:
-        pipe = BaseChronosPipeline.from_pretrained(name, device_map=dev, torch_dtype=dtype)
+    path, extra = _local_or_id(name)
+    pipe = BaseChronosPipeline.from_pretrained(path, device_map=dev, torch_dtype=dtype, **extra)
 
     def run(windows: Sequence[Sequence[Candle]], horizon: int) -> list[Forecast]:
         ctx = [torch.tensor([c.close for c in w], dtype=torch.float32) for w in windows]
@@ -127,7 +234,130 @@ def _chronos_forecaster(model: str | None, device: str | None) -> Callable[..., 
     return run
 
 
-def _kronos_forecaster(model: str | None, device: str | None) -> Callable[..., list[Forecast]]:
+def _timesfm_forecaster(sp: dict[str, Any], model: str | None,
+                        device: str | None) -> Callable[..., list[Forecast]]:
+    import numpy as np                                  # noqa: PLC0415
+    import timesfm                                      # noqa: PLC0415
+    import torch                                        # noqa: PLC0415
+
+    torch.set_float32_matmul_precision("high")
+    name = model or sp["model"]
+    path, _extra = _local_or_id(name)
+    tfm = timesfm.TimesFM_2p5_200M_torch.from_pretrained(path)
+    tfm.compile(timesfm.ForecastConfig(
+        max_context=int(sp["context"]), max_horizon=256, normalize_inputs=True,
+        use_continuous_quantile_head=True, force_flip_invariance=True,
+        infer_is_positive=False, fix_quantile_crossing=True,
+    ))
+
+    def run(windows: Sequence[Sequence[Candle]], horizon: int) -> list[Forecast]:
+        series = [np.asarray([c.close for c in w], dtype=np.float32) for w in windows]
+        _point, q = tfm.forecast(horizon=horizon, inputs=series)
+        q = np.asarray(q)                     # (batch, h, 10): میانگین، سپس ۰.۱ … ۰.۹
+        out: list[Forecast] = []
+        for row in q:
+            last = row[-1]
+            out.append(Forecast(median=float(last[5]), q10=float(last[1]), q90=float(last[9])))
+        return out
+
+    return run
+
+
+def _moirai_forecaster(sp: dict[str, Any], model: str | None,
+                       device: str | None) -> Callable[..., list[Forecast]]:
+    import torch                                        # noqa: PLC0415
+    from uni2ts.model.moirai import MoiraiForecast, MoiraiModule   # noqa: PLC0415
+
+    name = model or sp["model"]
+    dev = device or torch_info().get("device", "cpu")
+    path, extra = _local_or_id(name)
+    module = MoiraiModule.from_pretrained(path, **extra)
+    ctx_len = int(sp["context"])
+    cache: dict[int, Any] = {}
+
+    def _wrap(horizon: int) -> Any:
+        if horizon not in cache:
+            cache[horizon] = MoiraiForecast(
+                module=module, prediction_length=horizon, context_length=ctx_len,
+                patch_size="auto", num_samples=100, target_dim=1,
+                feat_dynamic_real_dim=0, past_feat_dynamic_real_dim=0,
+            ).to(dev).eval()
+        return cache[horizon]
+
+    def run(windows: Sequence[Sequence[Candle]], horizon: int) -> list[Forecast]:
+        model_obj = _wrap(horizon)
+        batch = torch.tensor([[c.close for c in w] for w in windows],
+                             dtype=torch.float32).unsqueeze(-1).to(dev)
+        with torch.no_grad():
+            dist = model_obj(past_target=batch,
+                             past_observed_target=torch.ones_like(batch, dtype=torch.bool),
+                             past_is_pad=torch.zeros(batch.shape[:2], dtype=torch.bool).to(dev))
+            samples = dist.sample((100,)).cpu().numpy()
+        while samples.ndim > 3:                  # (100, batch, h, 1) → (100, batch, h)
+            samples = samples[..., 0]
+        out: list[Forecast] = []
+        for j, w in enumerate(windows):
+            path_h = samples[:, j, :]
+            med = float(np_median(path_h[:, -1]))
+            lo = float(np_quantile(path_h[:, -1], 0.1))
+            hi = float(np_quantile(path_h[:, -1], 0.9))
+            if lo == hi:            # پراکندگی صفر: باند تجربی
+                lo, hi = _empirical_band([c.close for c in w], horizon, med)
+            out.append(Forecast(median=med, q10=min(lo, med), q90=max(hi, med)))
+        return out
+
+    return run
+
+
+def np_median(values: Sequence[float]) -> float:
+    xs = sorted(values)
+    n = len(xs)
+    return xs[n // 2] if n % 2 else (xs[n // 2 - 1] + xs[n // 2]) / 2.0
+
+
+def np_quantile(values: Sequence[float], q: float) -> float:
+    xs = sorted(values)
+    if not xs:
+        return 0.0
+    pos = q * (len(xs) - 1)
+    lo, hi = int(math.floor(pos)), int(math.ceil(pos))
+    if lo == hi:
+        return xs[lo]
+    return xs[lo] + (xs[hi] - xs[lo]) * (pos - lo)
+
+
+def _moment_forecaster(sp: dict[str, Any], model: str | None,
+                       device: str | None) -> Callable[..., list[Forecast]]:
+    import torch                                        # noqa: PLC0415
+    from momentfm import MOMENTPipeline                 # noqa: PLC0415
+
+    name = model or sp["model"]
+    dev = device or torch_info().get("device", "cpu")
+    ctx_len = int(sp["context"])
+    path, extra = _local_or_id(name)
+    pipe = MOMENTPipeline.from_pretrained(
+        path, model_kwargs={"task_name": "forecasting", "forecast_horizon": 24,
+                            "context_length": ctx_len}, **extra)
+    pipe.init()
+    pipe.to(dev)
+
+    def run(windows: Sequence[Sequence[Candle]], horizon: int) -> list[Forecast]:
+        batch = torch.tensor([[c.close for c in w] for w in windows],
+                             dtype=torch.float32).unsqueeze(1).to(dev)
+        with torch.no_grad():
+            out_t = pipe(x_enc=batch).forecast.cpu().numpy()      # (batch, h)
+        out: list[Forecast] = []
+        for j, w in enumerate(windows):
+            med = float(out_t[j][min(horizon, out_t.shape[1]) - 1])
+            lo, hi = _empirical_band([c.close for c in w], horizon, med)
+            out.append(Forecast(median=med, q10=min(lo, med), q90=max(hi, med)))
+        return out
+
+    return run
+
+
+def _kronos_forecaster(sp: dict[str, Any], model: str | None,
+                       device: str | None) -> Callable[..., list[Forecast]]:
     import sys                                     # noqa: PLC0415
 
     import pandas as pd                            # noqa: PLC0415
@@ -135,18 +365,17 @@ def _kronos_forecaster(model: str | None, device: str | None) -> Callable[..., l
 
     root = Path(os.environ.get("KRONOS_PATH", "~/Kronos")).expanduser()
     if not (root / "model").is_dir():
-        raise RuntimeError(f"مخزن Kronos پیدا نشد در {root} — KRONOS_PATH را ست کن یا "
-                           f"`{BACKENDS['kronos']['install']}` را اجرا کن")
+        raise RuntimeError(f"مخزن Kronos پیدا نشد در {root} — `{sp['install']}` را اجرا کن")
     sys.path.insert(0, str(root))
     from model import Kronos, KronosPredictor, KronosTokenizer   # noqa: PLC0415
 
     tok_name = "NeoQuasar/Kronos-Tokenizer-base"
-    model_name = model or BACKENDS["kronos"]["model"]
+    model_name = model or sp["model"]
     dev = device or torch_info().get("device", "cpu")
-    tok_local = model_dir(tok_name)
-    tokenizer = (KronosTokenizer.from_pretrained(str(tok_local))
-                 if (tok_local / "config.json").exists() else KronosTokenizer.from_pretrained(tok_name))
-    net = Kronos.from_pretrained(model_name)
+    tok_path, tok_extra = _local_or_id(tok_name)
+    tokenizer = KronosTokenizer.from_pretrained(tok_path, **tok_extra)
+    path, extra = _local_or_id(model_name)
+    net = Kronos.from_pretrained(path, **extra)
     predictor = KronosPredictor(net, tokenizer, device=dev, max_context=512)
 
     def run(windows: Sequence[Sequence[Candle]], horizon: int) -> list[Forecast]:
@@ -164,31 +393,40 @@ def _kronos_forecaster(model: str | None, device: str | None) -> Callable[..., l
             dfs.append(df)
             xs.append(pd.Series(ts))
             ys.append(pd.Series(fut))
-        preds = predictor.predict_batch(df_list=dfs, x_timestamp_list=xs, y_timestamp_list=ys,
-                                        pred_len=horizon, T=1.0, top_p=0.9,
-                                        sample_count=1, verbose=False)
+        try:
+            preds = predictor.predict_batch(df_list=dfs, x_timestamp_list=xs,
+                                            y_timestamp_list=ys, pred_len=horizon, T=1.0,
+                                            top_p=0.9, sample_count=1, verbose=False)
+        except TypeError:                        # نسخه‌های قدیمی‌تر verbose را نمی‌شناسند
+            preds = predictor.predict_batch(df_list=dfs, x_timestamp_list=xs,
+                                            y_timestamp_list=ys, pred_len=horizon, T=1.0,
+                                            top_p=0.9, sample_count=1)
         out: list[Forecast] = []
-        for df in preds:
-            closes = [float(x) for x in df["close"].tolist()] or [float(windows[0][-1].close)]
-            last = closes[-1]
-            lo = float(df["low"].min()) if "low" in df else min(closes)
-            hi = float(df["high"].max()) if "high" in df else max(closes)
-            # Kronos فقط یک مسیر می‌دهد؛ باند را از دامنهٔ همان مسیر می‌گیریم (محافظه‌کارانه)
-            out.append(Forecast(median=last, q10=min(lo, last), q90=max(hi, last)))
+        for j, df in enumerate(preds):
+            closes = [float(x) for x in df["close"].tolist()] or [windows[j][-1].close]
+            med = closes[-1]
+            lo, hi = _empirical_band([c.close for c in windows[j]], horizon, med)
+            out.append(Forecast(median=med, q10=min(lo, med), q90=max(hi, med)))
         return out
 
     return run
 
 
+_LOADERS: dict[str, Callable[..., Callable[..., list[Forecast]]]] = {
+    "chronos": _chronos_forecaster,
+    "timesfm": _timesfm_forecaster,
+    "moirai": _moirai_forecaster,
+    "moment": _moment_forecaster,
+    "kronos": _kronos_forecaster,
+}
+
+
 def build_forecaster(kind: str = "chronos", model: str | None = None,
                      device: str | None = None) -> Callable[..., list[Forecast]]:
     """مدل را بار می‌کند. خطاها فارسی و صریح‌اند تا در اپ «چرا کار نکرد» معلوم باشد."""
-    kind = (kind or "chronos").lower()
-    if kind not in BACKENDS:
-        raise RuntimeError(f"بک‌اند ناشناخته: {kind} (یکی از {', '.join(BACKENDS)})")
-    if kind == "chronos":
-        return _chronos_forecaster(model, device)
-    return _kronos_forecaster(model, device)
+    sp = spec(kind)
+    loader = _LOADERS[sp["family"]]
+    return loader(sp, model, device)
 
 
 def tsfm_table(

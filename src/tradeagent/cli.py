@@ -115,9 +115,10 @@ def build_parser() -> argparse.ArgumentParser:
                           help="چه کسی تصمیم بگیرد: مدل زبانی، مدل یادگیرنده، ترکیبی (یادگیرنده به "
                                "عنوان مشاور ایجنت)، قاعده، یا مدل بنیادی از پیش آموزش‌دیده (tsfm)")
     p_studio.add_argument("--tsfm", dest="tsfm", default=None,
-                          choices=["chronos", "kronos"],
-                          help="کدام مدل از پیش آموزش‌دیده: chronos (آمازون، عمومی) یا kronos "
-                               "(مخصوص کندل طلا/سهام)")
+                          help="کدام مدل از پیش آموزش‌دیده: chronos | chronos-base | chronos2 | "
+                               "timesfm | moirai | moment | kronos | all (همهٔ نصب‌شده‌ها)")
+    p_studio.add_argument("--tsfm-list", dest="tsfm_list", action="store_true",
+                          help="فهرست مدل‌های موجود، وضعیت نصب و دستور نصب هرکدام")
     p_studio.add_argument("--tsfm-model", dest="tsfm_model", default=None,
                           help="شناسهٔ مدل روی HuggingFace (مثلاً amazon/chronos-bolt-base)")
     p_studio.add_argument("--tsfm-margin", dest="tsfm_margin", type=float, default=0.55,
@@ -425,6 +426,23 @@ def cmd_studio(cfg: Any, args: Any) -> int:
     # همیشه همان‌جا که git می‌بیند (خودِ فایل‌ها gitignore شده‌اند تا ناخواسته کامیت نشوند)
     report_dir = cfg.root / "reports" / "studio"
 
+    if getattr(args, "tsfm_list", False):
+        from .tsfm import ZOO, has_weights, installed, torch_info
+
+        info = torch_info()
+        print(f"  torch: {'آماده · ' + str(info.get('name')) if info.get('ok') else info.get('why')}")
+        print("  | مدل | پارامتر | بسته | نصب؟ | وزن‌ها | دستور |")
+        print("  | --- | --- | --- | --- | --- | --- |")
+        for kid, sp in ZOO.items():
+            ok, _why = installed(kid)
+            weights = "دارد" if has_weights(sp["model"]) else "ندارد"
+            print(f"  | `{kid}` | {sp['params']} | {sp['pip'] or 'مخزن گیت'} | "
+                  f"{'✅' if ok else '✗'} | {weights} | `{sp['install']}` |")
+        print("  برای سنجش همهٔ نصب‌شده‌ها در یک جدول:")
+        print("    ./scripts/studio.sh --bench --data ~/trade-mcp/logs --predictor tsfm --tsfm all "
+              "--tsfm-horizons 3,15")
+        return 0
+
     if getattr(args, "tsfm_selftest", False):
         from .tsfm import BACKENDS, selftest, torch_info
 
@@ -435,6 +453,9 @@ def cmd_studio(cfg: Any, args: Any) -> int:
             print(f"  نصب: {BACKENDS['chronos']['install']}  (بدون venv هم کار می‌کند)")
             return 1
         kind = getattr(args, "tsfm", None) or "chronos"
+        if kind not in BACKENDS:
+            print(f"  مدل ناشناخته: {kind} — ./scripts/studio.sh --tsfm-list")
+            return 2
         print(f"  بار کردن {BACKENDS[kind]['label']} …", flush=True)
         try:
             st = selftest(kind, getattr(args, "tsfm_model", None), args.horizon)
@@ -601,63 +622,76 @@ def cmd_studio(cfg: Any, args: Any) -> int:
               f"--move-bp {args.move_bp:g} --move-p {args.move_p:g}")
         print("")
 
-        # مدل بنیادی از پیش آموزش‌دیده — همان سنجش، مدل دیگر
+        # مدل‌های بنیادی از پیش آموزش‌دیده — همان سنجش، مدل دیگر
         want_tsfm = bool(getattr(args, "tsfm", None)) or args.predictor == "tsfm"
         if want_tsfm:
-            from .tsfm import BACKENDS, build_forecaster, torch_info, tsfm_table
+            from .tsfm import ZOO, build_forecaster, installed, spec, torch_info, tsfm_table
 
-            kind = getattr(args, "tsfm", None) or "chronos"
             info = torch_info()
+            requested = getattr(args, "tsfm", None) or "chronos"
+            kinds = list(ZOO) if requested == "all" else [requested]
             if not info.get("ok"):
-                print(f"  مدل بنیادی: {info.get('why')} → نصب: {BACKENDS[kind]['install']}")
+                print(f"  مدل بنیادی: {info.get('why')} → ./scripts/install-tsfm.sh")
                 return 0
-            print(f"  مدل بنیادی {BACKENDS[kind]['label']} روی {info.get('name')} "
-                  f"({info.get('device')}) · zero-shot، بدون آموزش روی این داده")
-            try:
-                forecaster = build_forecaster(kind, getattr(args, "tsfm_model", None),
-                                              getattr(args, "tsfm_device", None))
-            except Exception as exc:                    # noqa: BLE001
-                print(f"  مدل بار نشد: {exc}")
-                print(f"  نصب: {BACKENDS[kind]['install']}")
-                return 0
-            ctx = getattr(args, "tsfm_ctx", None) or BACKENDS[kind]["context"]
-            print("  | افق | نمونه | مدل بنیادی | لازم برای سربه‌سر | فاصله | همیشه بالا | خنثی | "
-                  "خالص bp | ثانیه |")
-            print("  | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+            print(f"  دستگاه: {info.get('name')} ({info.get('device')}) · torch {info.get('torch')}")
             try:
                 horizons = [int(x) for x in str(getattr(args, "tsfm_horizons", "1,2,3")).split(",")
                             if x.strip()]
             except ValueError:
                 horizons = [1, 2, 3]
-            for h in horizons:
-                t0 = time.time()
+            print("  | مدل | افق | نمونه | دقت جهت‌دار | لازم برای سربه‌سر | فاصله | خنثی | ثانیه |")
+            print("  | --- | --- | --- | --- | --- | --- | --- | --- |")
+            done_any = False
+            for kind in kinds:
                 try:
-                    tbl = tsfm_table(cands, h, forecaster, ctx=ctx,
-                                     stride=max(1, getattr(args, "tsfm_stride", 1)),
-                                     margin=getattr(args, "tsfm_margin", 0.55),
-                                     source=kind)
+                    sp = spec(kind)
                 except RuntimeError as exc:
-                    print(f"  | {h} | — | {exc} | — | — | — | — |")
-                    break
-                if not tbl:
-                    print(f"  | {h} | — | پنجرهٔ کافی نیست ({ctx} لازم) | — | — | — | — |")
+                    print(f"  | {kind} | — | — | {exc} | — | — | — | — |")
                     continue
-                preds = [{"i": i, "direction": v["direction"], "p_up": v["p_up"],
-                          "actual_up": (cands[i + h].close > cands[i].close),
-                          "actual_bp": v.get("actual_bp", 0.0)} for i, v in tbl.items()]
-                sc = score(preds, cands, h, args.cost_bp)
-                secs = round(time.time() - t0, 1)
-                wall = breakeven_table(cands, (h,), cost_bp=args.cost_bp)
-                need = wall[0]["breakeven_pct"] if wall else None
-                gap = round(need - sc["hit_pct"], 1) if need is not None else None
-                need_s = f"**{need}%**" if need is not None else "—"
-                gap_s = f"{gap:+.1f}{' ✅' if gap is not None and gap <= 0 else ''}" \
-                    if gap is not None else "—"
-                print(f"  | {h} | {sc['n']} | **{sc['hit_pct']}%** ({sc['directional']} تصمیم) | "
-                      f"{need_s} | {gap_s} | {sc['always_up_pct']}% | {sc['flat_pct']}% | "
-                      f"{sc['net_bp']:+.1f} | {secs} |")
-            print("  همان دیوار ریاضی بالا برای این مدل هم برقرار است: دقتِ لازم عوض نمی‌شود.")
-            print(f"  برای دیدن در اپ: ./scripts/studio.sh --serve --predictor tsfm --tsfm {kind}")
+                ok, why = installed(kind)
+                if not ok:
+                    print(f"  | {kind} | — | — | نصب نیست ({why}) | — | — | — | — |")
+                    continue
+                try:
+                    forecaster = build_forecaster(kind, getattr(args, "tsfm_model", None),
+                                                  getattr(args, "tsfm_device", None))
+                except Exception as exc:                    # noqa: BLE001
+                    print(f"  | {kind} | — | — | بار نشد: {str(exc)[:60]} | — | — | — | — |")
+                    continue
+                ctx = getattr(args, "tsfm_ctx", None) or sp["context"]
+                for h in horizons:
+                    t0 = time.time()
+                    try:
+                        tbl = tsfm_table(cands, h, forecaster, ctx=ctx,
+                                         stride=max(1, getattr(args, "tsfm_stride", 1)),
+                                         margin=getattr(args, "tsfm_margin", 0.55),
+                                         source=kind)
+                    except Exception as exc:              # noqa: BLE001
+                        # یک مدل خراب نباید کل جدول را بترکاند؛ فقط ردیف خودش را می‌بندد.
+                        print(f"  | {kind} | {h} | — | {type(exc).__name__}: "
+                              f"{str(exc)[:50]} | — | — | — | — |")
+                        break
+                    if not tbl:
+                        print(f"  | {kind} | {h} | — | پنجرهٔ کافی نیست ({ctx}) | — | — | — | — |")
+                        continue
+                    preds = [{"i": i, "direction": v["direction"], "p_up": v["p_up"],
+                              "actual_up": (cands[i + h].close > cands[i].close),
+                              "actual_bp": v.get("actual_bp", 0.0)} for i, v in tbl.items()]
+                    sc = score(preds, cands, h, args.cost_bp)
+                    secs = round(time.time() - t0, 1)
+                    wall = breakeven_table(cands, (h,), cost_bp=args.cost_bp)
+                    need = wall[0]["breakeven_pct"] if wall else None
+                    gap = round(need - sc["hit_pct"], 1) if need is not None else None
+                    gap_s = (f"{gap:+.1f}{' ✅' if gap is not None and gap <= 0 else ''}"
+                             if gap is not None else "—")
+                    print(f"  | {kind} | {h} | {sc['n']} | **{sc['hit_pct']}%** "
+                          f"({sc['directional']}) | {need}% | {gap_s} | {sc['flat_pct']}% | {secs} |")
+                    done_any = True
+            if not done_any:
+                print("  هیچ مدلی نصب نبود. با `./scripts/studio.sh --tsfm-list` ببین چه چیزی "
+                      "نصب است و با ./scripts/install-tsfm.sh <نام> نصب کن.")
+            print("  «لازم» از دیوار ریاضی می‌آید و به مدل کاری ندارد؛ اگر مدل به آن نرسید، "
+                  "همان داستان همیشگی است.")
             return 0
         return 0
 
@@ -737,13 +771,24 @@ def cmd_studio(cfg: Any, args: Any) -> int:
 
     tsfm_kind = ""
     if predictor == "tsfm":
-        from .tsfm import BACKENDS, build_forecaster, torch_info, tsfm_table
+        from .tsfm import ZOO, build_forecaster, installed, spec, torch_info, tsfm_table
 
         tsfm_kind = getattr(args, "tsfm", None) or "chronos"
+        if tsfm_kind == "all":                       # در اپ یک مدل لازم است، نه جدول
+            ready = [k for k in ZOO if installed(k)[0]]
+            if not ready:
+                print("  هیچ مدلی نصب نیست: ./scripts/install-tsfm.sh chronos")
+                return 1
+            tsfm_kind = ready[0]
+            print(f"  «all» فقط برای سنجش است؛ در اپ {ZOO[tsfm_kind]['label']} بالا می‌آید.")
+        if tsfm_kind not in ZOO:
+            print(f"  مدل ناشناخته: {tsfm_kind} — ./scripts/studio.sh --tsfm-list")
+            return 2
+        sp_serve = spec(tsfm_kind)
         info = torch_info()
         if not info.get("ok"):
             print(f"  مدل بنیادی آماده نیست: {info.get('why')}")
-            print(f"  نصب: {BACKENDS[tsfm_kind]['install']}")
+            print(f"  نصب: {sp_serve['install']}")
             print("  یا با --predictor ml روی مدل یادگیرندهٔ خودی بمان.")
             return 1
         print(f"  دستگاه: {info.get('name')} ({info.get('device')}) · torch {info.get('torch')}")
@@ -752,15 +797,15 @@ def cmd_studio(cfg: Any, args: Any) -> int:
         if not probe.ensure_data():
             print("  داده کافی نیست.")
             return 1
-        ctx = getattr(args, "tsfm_ctx", None) or BACKENDS[tsfm_kind]["context"]
-        label = BACKENDS[tsfm_kind]["label"]
+        ctx = getattr(args, "tsfm_ctx", None) or sp_serve["context"]
+        label = sp_serve["label"]
         print(f"  بار کردن {label} …", flush=True)
         try:
             forecaster = build_forecaster(tsfm_kind, getattr(args, "tsfm_model", None),
                                           getattr(args, "tsfm_device", None))
         except Exception as exc:                        # noqa: BLE001
             print(f"  مدل بار نشد: {exc}")
-            print(f"  نصب: {BACKENDS[tsfm_kind]['install']}")
+            print(f"  نصب: {sp_serve['install']}")
             return 1
         total_preview = max(1, (len(probe.candles) - ctx - args.horizon) // max(1, args.tsfm_stride))
         started = time.time()
