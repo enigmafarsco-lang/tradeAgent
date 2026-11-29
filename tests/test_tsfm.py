@@ -120,3 +120,20 @@ def test_local_weights_are_preferred_over_huggingface(tmp_path, monkeypatch) -> 
     tsfm._chronos_forecaster(None, "cpu")
     assert seen["name"] == "amazon/chronos-bolt-small"
     assert "local_files_only" not in seen["kw"]
+
+
+def test_margin_decides_how_much_conviction_counts() -> None:
+    """با margin بالاتر، مدل فقط وقتی حرف می‌زند که احتمال از آن بگذرد؛ بقیه خنثی."""
+    cs = candles()
+
+    def mildly(windows, horizon):                      # noqa: ANN001, ANN202
+        out = []
+        for w in windows:
+            last = w[-1].close
+            out.append(Forecast(median=last * (1 + 1e-4), q10=last * (1 - 3e-4), q90=last * (1 + 3e-4)))
+        return out
+
+    loose = tsfm_table(cs, 2, mildly, ctx=60, margin=0.5)
+    strict = tsfm_table(cs, 2, mildly, ctx=60, margin=0.75)
+    assert any(v["direction"] != "flat" for v in loose.values())
+    assert all(v["direction"] == "flat" for v in strict.values())

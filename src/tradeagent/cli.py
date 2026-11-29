@@ -120,6 +120,9 @@ def build_parser() -> argparse.ArgumentParser:
                                "(مخصوص کندل طلا/سهام)")
     p_studio.add_argument("--tsfm-model", dest="tsfm_model", default=None,
                           help="شناسهٔ مدل روی HuggingFace (مثلاً amazon/chronos-bolt-base)")
+    p_studio.add_argument("--tsfm-margin", dest="tsfm_margin", type=float, default=0.55,
+                          help="فقط وقتی مدل جهت بدهد که احتمال از این عدد بگذرد (پیش‌فرض ۰.۵۵؛ "
+                               "۰.۶۵ = فقط نظرات محکم)")
     p_studio.add_argument("--tsfm-horizons", dest="tsfm_horizons", default="1,2,3",
                           help="افق‌هایی که مدل بنیادی در --bench سنجیده می‌شود (پیش‌فرض 1,2,3)")
     p_studio.add_argument("--tsfm-ctx", dest="tsfm_ctx", type=int, default=None,
@@ -631,6 +634,7 @@ def cmd_studio(cfg: Any, args: Any) -> int:
                 try:
                     tbl = tsfm_table(cands, h, forecaster, ctx=ctx,
                                      stride=max(1, getattr(args, "tsfm_stride", 1)),
+                                     margin=getattr(args, "tsfm_margin", 0.55),
                                      source=kind)
                 except RuntimeError as exc:
                     print(f"  | {h} | — | {exc} | — | — | — | — |")
@@ -771,6 +775,7 @@ def cmd_studio(cfg: Any, args: Any) -> int:
         try:
             ml_table = tsfm_table(probe.candles, args.horizon, forecaster, ctx=ctx,
                                   stride=max(1, args.tsfm_stride), min_conf=args.min_conf,
+                                  margin=getattr(args, "tsfm_margin", 0.55),
                                   source=tsfm_kind, progress=_progress)
         except RuntimeError as exc:
             print(f"  {exc}")

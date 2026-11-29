@@ -194,7 +194,7 @@ def build_forecaster(kind: str = "chronos", model: str | None = None,
 def tsfm_table(
     candles: Sequence[Candle], horizon: int, forecast: Callable[..., list[Forecast]],
     *, ctx: int = 256, stride: int = 1, min_conf: float = 0.0,
-    source: str = "tsfm", batch: int = 16,
+    margin: float = 0.55, source: str = "tsfm", batch: int = 16,
     progress: Callable[[int, int], None] | None = None,
 ) -> dict[int, dict[str, Any]]:
     """برای هر کندل، پنجرهٔ گذشته را به مدل می‌دهد و پیش‌بینی را به شکل جدولِ استودیو درمی‌آورد.
@@ -220,7 +220,8 @@ def tsfm_table(
             entry = fc.as_dict()
             last = candles[i].close
             p_up = prob_up(last, entry["median"], entry["q10"], entry["q90"])
-            direction = "up" if p_up > 0.55 else "down" if p_up < 0.45 else "flat"
+            direction = ("up" if p_up > margin else
+                         "down" if p_up < 1.0 - margin else "flat")
             conf = round(min(0.99, abs(p_up - 0.5) * 2), 2)
             move_bp = (entry["median"] / last - 1.0) * 1e4 if last else 0.0
             if conf < min_conf:
