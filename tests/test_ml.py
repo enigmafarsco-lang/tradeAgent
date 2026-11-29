@@ -178,9 +178,9 @@ def test_breakeven_accuracy_is_arithmetic_not_modelling() -> None:
     """میانگین |حرکت| ۲.۵bp و هزینهٔ ۱bp ⇒ دقت لازم ۰.۵ + ۱/(۲×۲.۵) = ۷۰٪."""
     from tradeagent.ml import breakeven_table
 
-    candles = [Candle(t=1_760_000_000 + i * 60, open=3600.0 * (1 + 2.5e-4 * i),
-                      high=3600.0 * (1 + 2.5e-4 * i), low=3600.0 * (1 + 2.5e-4 * i),
-                      close=3600.0 * (1 + 2.5e-4 * i), ticks=50) for i in range(200)]
+    candles = [Candle(t=1_760_000_000 + i * 60, open=3600.0 + 0.9 * i,
+                      high=3600.0 + 0.9 * i, low=3600.0 + 0.9 * i,
+                      close=3600.0 + 0.9 * i, ticks=50) for i in range(200)]
     row = breakeven_table(candles, (1,), cost_bp=1.0)[0]
     assert abs(row["avg_abs_bp"] - 2.5) < 0.05
     assert abs(row["breakeven_pct"] - 70.0) < 0.2
