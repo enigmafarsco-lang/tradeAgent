@@ -153,3 +153,21 @@ def test_move_mode_trades_only_on_high_probability_candles() -> None:
     assert all(v["direction"] in ("up", "down") for v in table.values())
     assert all(v["p_move"] >= 0.6 for v in table.values())
     assert all("مدل بزرگی" in v["reason"] for v in table.values())
+
+
+def test_gate_eval_compares_inside_and_outside_the_volatility_gate() -> None:
+    """گیت باید «همان روش، داخل و بیرون» را نشان بدهد تا معلوم شود دانستنِ کِی ارزش دارد یا نه."""
+    from tradeagent.ml import gate_eval
+
+    candles = [Candle(t=1_760_000_000 + i * 60, open=3600.0 * (1 + 2.5e-4 * i),
+                      high=3600.0 * (1 + 2.5e-4 * i), low=3600.0 * (1 + 2.5e-4 * i),
+                      close=3600.0 * (1 + 2.5e-4 * i), ticks=50) for i in range(40)]
+    preds = [{"i": i, "p_pos": 0.9 if i < 10 else 0.1, "actual_bp": 5.0} for i in range(0, 38)]
+    out = gate_eval(candles, preds, 2, threshold=0.6, cost_bp=1.0)
+    gate = out["rows"]["always_up_gate"]
+    allm = out["rows"]["always_up_all"]
+    assert out["selected"] == 10
+    assert gate["n"] == 10 and allm["n"] == 38
+    assert gate["hit_pct"] == 100.0
+    assert abs(gate["per_trade_bp"] - 4.0) < 0.05   # ۵bp حرکت منهای ۱bp هزینه
+    assert out["rows"]["revert5_gate"]["per_trade_bp"] < 0

@@ -489,16 +489,37 @@ def cmd_studio(cfg: Any, args: Any) -> int:
         print("  | افق | نمونه | نرخ پایهٔ حرکت بزرگ | مدل انتخاب کرد | دقت در انتخاب | لیفت | AUC "
               "| میانگین |حرکت| در انتخاب |")
         print("  | --- | --- | --- | --- | --- | --- | --- | --- |")
+        gates: list[tuple[int, dict[str, Any]]] = []
         for h in (1, 2, 3):
             mv = walk_forward(cands, h, target="move", move_bp=args.move_bp)
             if not mv.get("ok"):
                 print(f"  | {h} | — | {mv.get('error')} | — | — | — | — | — |")
                 continue
+            gates.append((h, mv))
             sm = score_move(mv["preds"], threshold=args.move_p, move_bp=args.move_bp)
             print(f"  | {h} | {sm['n']} | {sm['base_pct']}% | {sm['selected']} "
                   f"({sm['selected_pct']}%) | {sm['precision_pct']}% | {sm['lift_pct']:+.1f} | "
                   f"{sm['auc']} | {sm['avg_abs_bp_sel']}bp در برابر {sm['avg_abs_bp_all']}bp |")
         print("  AUC نزدیک ۰.۵ = مدل بزرگی هم چیزی نمی‌بیند؛ بالای ۰.۶ = سیگنال واقعی.")
+        print("")
+
+        # دانستن «کِی» فقط وقتی ارزش دارد که با یک جهت‌دهنده به سود تبدیل شود
+        from .ml import STRATEGIES, gate_eval
+
+        print(f"  آیا «کِی» به پول تبدیل می‌شود؟  (هزینهٔ {args.cost_bp:g}bp در هر معامله، "
+              f"گیت p ≥ {args.move_p:g})")
+        print("  | افق | روش | داخل گیت: n / دقت / خالص هر معامله | همهٔ دقیقه‌ها: n / دقت / خالص هر معامله |")
+        print("  | --- | --- | --- | --- |")
+        for h, mv in gates:
+            ge = gate_eval(cands, mv["preds"], h, threshold=args.move_p, cost_bp=args.cost_bp)
+            for name in STRATEGIES:
+                g = ge["rows"][f"{name}_gate"]
+                a = ge["rows"][f"{name}_all"]
+                print(f"  | {h} | {STRATEGIES[name]} | {g['n']} / {g['hit_pct']}% / "
+                      f"{g['per_trade_bp']:+.2f}bp | {a['n']} / {a['hit_pct']}% / "
+                      f"{a['per_trade_bp']:+.2f}bp |")
+        print("  «خالص هر معامله» منهای هزینهٔ ۱bp است؛ اگر داخل گیت مثبت نشد، سیگنال بزرگی "
+              "قابل معامله نیست.")
         print(f"  اگر لیفت مثبت بود: ./scripts/studio.sh --serve --predictor ml --target move "
               f"--move-bp {args.move_bp:g} --move-p {args.move_p:g}")
         return 0

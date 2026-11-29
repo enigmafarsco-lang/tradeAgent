@@ -195,6 +195,56 @@ def score_move(preds: Sequence[dict[str, Any]], *, threshold: float = 0.6,
     }
 
 
+STRATEGIES = {
+    "always_up": "همیشه بالا (بوی دریفت)",
+    "momentum5": "قاعدهٔ ۵ دقیقه (ادامهٔ روند)",
+    "revert5": "برگشت از ۵ دقیقه (ضد روند)",
+}
+
+
+def _side(candles: Sequence[Candle], i: int, name: str) -> int:
+    if name == "always_up":
+        return 1
+    ref = candles[max(0, i - 5)].close
+    up = candles[i].close >= ref
+    if name == "momentum5":
+        return 1 if up else -1
+    return -1 if up else 1
+
+
+def gate_eval(candles: Sequence[Candle], move_preds: Sequence[dict[str, Any]], horizon: int,
+              *, threshold: float = 0.6, cost_bp: float = 1.0) -> dict[str, Any]:
+    """«اگر بدانیم کِی بازار تکان می‌خورد، آیا می‌شود پول درآورد؟»
+
+    مدل بزرگی جهت نمی‌دهد؛ پس هر جهت‌دهنده (دریفت، تکانهٔ ۵ دقیقه، برگشت از آن) را یک‌بار داخل
+    دقیقه‌های انتخاب‌شده و یک‌بار روی همهٔ دقیقه‌ها می‌سنجیم. اگر بهترین جهت‌دهنده داخل گیت از
+    بیرونش بهتر نبود، دانستن «کِی» ارزش معاملاتی ندارد.
+    """
+    sel = {p["i"] for p in move_preds if p.get("p_pos", 0) >= threshold}
+    out: dict[str, Any] = {"selected": len(sel), "threshold": threshold, "rows": {}}
+    for name in STRATEGIES:
+        for zone, indices in (("gate", [p["i"] for p in move_preds if p["i"] in sel]),
+                              ("all", [p["i"] for p in move_preds])):
+            net = 0.0
+            hits = 0
+            n = 0
+            for i in indices:
+                if i + horizon >= len(candles):
+                    continue
+                move = (candles[i + horizon].close / candles[i].close - 1.0) * 1e4
+                side = _side(candles, i, name)
+                n += 1
+                hits += int(side * move > 0)
+                net += side * move - cost_bp
+            out["rows"][f"{name}_{zone}"] = {
+                "strategy": name, "zone": zone, "n": n,
+                "hit_pct": round(100 * hits / n, 1) if n else 0.0,
+                "net_bp": round(net, 1),
+                "per_trade_bp": round(net / n, 2) if n else 0.0,
+            }
+    return out
+
+
 def predict_map(candles: Sequence[Candle], horizon: int, *, margin: float = 0.02,
                 min_train: int | None = None, target: str = "dir", move_bp: float = 8.0,
                 move_p_min: float = 0.6) -> dict[int, dict[str, Any]]:
