@@ -120,6 +120,8 @@ def build_parser() -> argparse.ArgumentParser:
                                "(مخصوص کندل طلا/سهام)")
     p_studio.add_argument("--tsfm-model", dest="tsfm_model", default=None,
                           help="شناسهٔ مدل روی HuggingFace (مثلاً amazon/chronos-bolt-base)")
+    p_studio.add_argument("--tsfm-horizons", dest="tsfm_horizons", default="1,2,3",
+                          help="افق‌هایی که مدل بنیادی در --bench سنجیده می‌شود (پیش‌فرض 1,2,3)")
     p_studio.add_argument("--tsfm-ctx", dest="tsfm_ctx", type=int, default=None,
                           help="طول پنجرهٔ ورودی مدل بنیادی (پیش‌فرض: خودِ مدل)")
     p_studio.add_argument("--tsfm-stride", dest="tsfm_stride", type=int, default=1,
@@ -616,9 +618,15 @@ def cmd_studio(cfg: Any, args: Any) -> int:
                 print(f"  نصب: {BACKENDS[kind]['install']}")
                 return 0
             ctx = getattr(args, "tsfm_ctx", None) or BACKENDS[kind]["context"]
-            print("  | افق | نمونه | مدل بنیادی | همیشه بالا | خنثی | خالص bp | ثانیه |")
-            print("  | --- | --- | --- | --- | --- | --- | --- |")
-            for h in (1, 2, 3):
+            print("  | افق | نمونه | مدل بنیادی | لازم برای سربه‌سر | فاصله | همیشه بالا | خنثی | "
+                  "خالص bp | ثانیه |")
+            print("  | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+            try:
+                horizons = [int(x) for x in str(getattr(args, "tsfm_horizons", "1,2,3")).split(",")
+                            if x.strip()]
+            except ValueError:
+                horizons = [1, 2, 3]
+            for h in horizons:
                 t0 = time.time()
                 try:
                     tbl = tsfm_table(cands, h, forecaster, ctx=ctx,
@@ -635,8 +643,15 @@ def cmd_studio(cfg: Any, args: Any) -> int:
                           "actual_bp": v.get("actual_bp", 0.0)} for i, v in tbl.items()]
                 sc = score(preds, cands, h, args.cost_bp)
                 secs = round(time.time() - t0, 1)
+                wall = breakeven_table(cands, (h,), cost_bp=args.cost_bp)
+                need = wall[0]["breakeven_pct"] if wall else None
+                gap = round(need - sc["hit_pct"], 1) if need is not None else None
+                need_s = f"**{need}%**" if need is not None else "—"
+                gap_s = f"{gap:+.1f}{' ✅' if gap is not None and gap <= 0 else ''}" \
+                    if gap is not None else "—"
                 print(f"  | {h} | {sc['n']} | **{sc['hit_pct']}%** ({sc['directional']} تصمیم) | "
-                      f"{sc['always_up_pct']}% | {sc['flat_pct']}% | {sc['net_bp']:+.1f} | {secs} |")
+                      f"{need_s} | {gap_s} | {sc['always_up_pct']}% | {sc['flat_pct']}% | "
+                      f"{sc['net_bp']:+.1f} | {secs} |")
             print("  همان دیوار ریاضی بالا برای این مدل هم برقرار است: دقتِ لازم عوض نمی‌شود.")
             print(f"  برای دیدن در اپ: ./scripts/studio.sh --serve --predictor tsfm --tsfm {kind}")
             return 0

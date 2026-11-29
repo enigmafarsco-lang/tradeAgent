@@ -253,6 +253,7 @@ def test_bench_and_predictor_flags_parse() -> None:
                                     "--tsfm-selftest"])
     assert tf.predictor == "tsfm" and tf.tsfm == "kronos"
     assert tf.tsfm_ctx == 300 and tf.tsfm_stride == 2 and tf.tsfm_selftest is True
+    assert tf.tsfm_horizons == "1,2,3"          # افق‌های آزمون مدل بنیادی
 
 
 def test_bench_can_score_the_pretrained_model(tmp_path, monkeypatch, capsys) -> None:
