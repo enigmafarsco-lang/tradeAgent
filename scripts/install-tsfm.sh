@@ -65,6 +65,10 @@ pin_stack() {
   echo "── پین کردن پشتهٔ مشترک (تا نصب یک مدل، مدل قبلی را نشکند) ──────"
   pip_install "numpy>=1.26.4,<2" "scipy>=1.11,<1.14" "pandas<3" \
     "transformers<6,>=4.41" "huggingface_hub>=0.28" || true
+  # اگر jax نصب شده باشد، ml-dtypes تازه هم numpy ۲ می‌خواهد
+  if "$PY" -c "import jax" 2>/dev/null; then
+    pip_install "ml-dtypes<0.6" "numpy>=1.26.4,<2" || true
+  fi
 }
 
 verify_stack() {
@@ -103,9 +107,10 @@ case "$WHAT" in
   # این دو بسته نسخه‌های قدیمی numpy/transformers را زورکی پایین می‌آورند و مدل‌های
   # قبلی را می‌شکنند؛ پس بدون وابستگی نصب می‌شوند و وابستگی مشترک پایین‌تر پین می‌شود.
   moirai)       PIP_PKG="--no-deps uni2ts"
-                # jaxtyping خودش jax می‌خواهد؛ ولی jax تازه numpy 2 می‌کشد و
-                # chronos/transformers را می‌شکند. jax 0.4.30 با numpy 1.26 می‌سازد.
-                PIP_EXTRA_PKGS="gluonts lightning jaxtyping einops hydra-core jax>=0.4.26,<0.4.31"
+                # jaxtyping خودش jax می‌خواهد. jax تازه numpy ۲ می‌کشد و chronos را
+                # می‌شکند، پس jax 0.4.30 را **همراه با** قید numpy/ml-dtypes می‌گذاریم؛
+                # وگرنه pip برای jax باز هم numpy ۲ می‌آورد.
+                PIP_EXTRA_PKGS="gluonts lightning jaxtyping einops hydra-core jax>=0.4.26,<0.4.31 numpy>=1.26.4,<2 ml-dtypes<0.6"
                 WEIGHTS="Salesforce/moirai-1.0-R-small" ;;
   moment)       PIP_PKG="--no-deps momentfm";         WEIGHTS="AutonLab/MOMENT-1-large" ;;
   kronos)       CLONE_KRONOS=1; WEIGHTS="NeoQuasar/Kronos-small NeoQuasar/Kronos-Tokenizer-base" ;;

@@ -35,6 +35,7 @@ ZOO: dict[str, dict[str, Any]] = {
         "context": 256,
         "pip": "chronos-forecasting",
         "install": "./scripts/install-tsfm.sh chronos",
+        "batch": 16,
     },
     "chronos-base": {
         "family": "chronos",
@@ -44,6 +45,7 @@ ZOO: dict[str, dict[str, Any]] = {
         "context": 512,
         "pip": "chronos-forecasting",
         "install": "./scripts/install-tsfm.sh chronos-base",
+        "batch": 8,
     },
     "chronos2": {
         "family": "chronos",
@@ -53,6 +55,7 @@ ZOO: dict[str, dict[str, Any]] = {
         "context": 512,
         "pip": "chronos-forecasting",
         "install": "./scripts/install-tsfm.sh chronos2",
+        "batch": 8,
     },
     "timesfm": {
         "family": "timesfm",
@@ -62,6 +65,7 @@ ZOO: dict[str, dict[str, Any]] = {
         "context": 512,
         "pip": "timesfm[torch]",
         "install": "./scripts/install-tsfm.sh timesfm",
+        "batch": 16,
     },
     "moirai": {
         "family": "moirai",
@@ -71,6 +75,7 @@ ZOO: dict[str, dict[str, Any]] = {
         "context": 256,
         "pip": "uni2ts",
         "install": "./scripts/install-tsfm.sh moirai",
+        "batch": 4,
     },
     "moment": {
         "family": "moment",
@@ -80,6 +85,7 @@ ZOO: dict[str, dict[str, Any]] = {
         "context": 512,
         "pip": "momentfm",
         "install": "./scripts/install-tsfm.sh moment",
+        "batch": 2,
     },
     "kronos": {
         "family": "kronos",
@@ -89,6 +95,7 @@ ZOO: dict[str, dict[str, Any]] = {
         "context": 400,
         "pip": None,
         "install": "./scripts/install-tsfm.sh kronos",
+        "batch": 4,
     },
 }
 
@@ -184,7 +191,7 @@ def installed(kind: str) -> tuple[bool, str]:
     except RuntimeError as exc:
         return False, str(exc)
     family = sp["family"]
-    module = {"chronos": "chronos", "timesfm": "timesfm", "moirai": "uni2ts",
+    module = {"chronos": "chronos", "timesfm": "timesfm", "moirai": "uni2ts.model.moirai",
               "moment": "momentfm", "kronos": None}[family]
     if module is None:
         root = Path(os.environ.get("KRONOS_PATH", "~/Kronos")).expanduser()
@@ -390,10 +397,16 @@ def _moment_forecaster(sp: dict[str, Any], model: str | None,
                             "context_length": ctx_len}, **extra)
     pipe.init()
     pipe.to(dev)
+    if dev.startswith("cuda"):          # ۱.۳ گیگ وزن روی کارت ۶ گیگی جا شود
+        try:
+            pipe.half()
+        except Exception:               # noqa: BLE001
+            pass
+    _dtype = next(pipe.parameters()).dtype
 
     def run(windows: Sequence[Sequence[Candle]], horizon: int) -> list[Forecast]:
         batch = torch.tensor([[c.close for c in w] for w in windows],
-                             dtype=torch.float32).unsqueeze(1).to(dev)
+                             dtype=_dtype).unsqueeze(1).to(dev)
         with torch.no_grad():
             out_t = pipe(x_enc=batch).forecast.cpu().numpy()      # (batch, h)
         out: list[Forecast] = []

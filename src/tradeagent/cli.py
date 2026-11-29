@@ -666,7 +666,7 @@ def cmd_studio(cfg: Any, args: Any) -> int:
                         tbl = tsfm_table(cands, h, forecaster, ctx=ctx,
                                          stride=max(1, getattr(args, "tsfm_stride", 1)),
                                          margin=getattr(args, "tsfm_margin", 0.55),
-                                         source=kind)
+                                         batch=int(sp.get("batch", 16)), source=kind)
                     except Exception as exc:              # noqa: BLE001
                         # یک مدل خراب نباید کل جدول را بترکاند؛ فقط ردیف خودش را می‌بندد.
                         print(f"  | {kind} | {h} | — | {type(exc).__name__}: "
