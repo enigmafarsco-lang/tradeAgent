@@ -264,7 +264,8 @@ def cmd_lab(cfg: Any, args: Any) -> int:
     else:
         root = Path("").resolve()      # جست‌وجو در کنار مخزن + مسیرهای رایج (trade-mc/logs)
     found = find_tick_files(root, symbol)
-    logs = [d for d in discover_tick_dirs(symbol, [root] if args.data else []) if str(d) != str(root)]
+    # حتی وقتی --data می‌دهی، پوشه‌های logs زیرش را هم بگرد
+    logs = [d for d in discover_tick_dirs(symbol, [root]) if str(d) != str(root)]
     print(f"═══ آزمایشگاه مدل: {symbol} · افق {args.horizon} کندل M1 ═══")
     if found:
         first = probe_tick_file(found[0])
@@ -399,13 +400,16 @@ def cmd_studio(cfg: Any, args: Any) -> int:
 
     print(f"═══ استودیو: {symbol} · گام {args.step_min} دقیقه · افق {args.horizon} کندل ═══")
     found = find_tick_files(root, symbol)
-    logs = [d for d in discover_tick_dirs(symbol, [root] if args.data else []) if str(d) != str(root)]
+    # حتی وقتی --data می‌دهی، پوشه‌های logs زیرش را هم بگرد
+    logs = [d for d in discover_tick_dirs(symbol, [root]) if str(d) != str(root)]
     if not found and logs:
         # داده در پوشهٔ logs است؛ همان‌جا ریشهٔ داده شود
         root, found = logs[0], find_tick_files(logs[0], symbol)
     print(f"  داده: {root} · {len(found)} فایل ({probe_tick_file(found[0]).get('kind') if found else '?'})")
     if not found:
-        print("  فایل تیکی پیدا نشد؛ با --data مسیر logs را بده.")
+        from .lab import data_report
+
+        print(data_report(symbol, logs + ([root] if args.data else [])))
         return 1
 
     if getattr(args, "scan", False):

@@ -172,6 +172,47 @@ def discover_tick_dirs(symbol: str, extra: Sequence[Path] = ()) -> list[Path]:
     return found
 
 
+def data_report(symbol: str, extra: Sequence[Path] = ()) -> str:
+    """وقتی داده پیدا نشد: کجاها گشتیم و هر جا چه دیدیم (به‌جای «فایل پیدا نشد»)."""
+    import os
+
+    roots: list[Path] = []
+    env = os.environ.get("TRADEAGENT_TICK_LOGS")
+    if env:
+        roots.append(Path(env).expanduser())
+    roots.append(Path.cwd())
+    roots.extend(Path(h).expanduser() for h in SEARCH_HINTS)
+    roots.extend(Path(x).expanduser() for x in extra)
+
+    lines = [f"  داده پیدا نشد. نماد: {symbol} · پوشهٔ جاری: {Path.cwd()}"]
+    seen: set[str] = set()
+    for root in roots:
+        if not root.is_dir():
+            if str(root) not in seen:
+                seen.add(str(root))
+                lines.append(f"    ✗ {root} — وجود ندارد")
+            continue
+        for cand in [root] + [p for p in root.glob("*/logs") if p.is_dir()] + \
+                [p for p in root.glob("*/") if p.is_dir()] + [p for p in root.glob("logs") if p.is_dir()]:
+            key = str(cand)
+            if key in seen:
+                continue
+            seen.add(key)
+            try:
+                mine = len(list(cand.glob(f"s1_ticks_{symbol}*.jsonl")))
+                anyj = len([q for q in cand.glob("*.jsonl")])
+            except OSError:
+                continue
+            if mine or anyj:
+                tag = f"{mine} فایل {symbol}" if mine else f"0 فایل {symbol} · {anyj} فایل jsonl دیگر"
+                lines.append(f"    • {cand} — {tag}")
+            if len(lines) > 40:
+                break
+    lines.append("  اگر داده جای دیگری است: ./scripts/studio.sh --serve --data /path/to/logs")
+    lines.append("  یا: export TRADEAGENT_TICK_LOGS=/path/to/logs")
+    return "\n".join(lines)
+
+
 def probe_tick_file(path: Path) -> dict[str, Any]:
     """نوع و کلیدهای فایل تیک را برمی‌گرداند (برای پیام روشن وقتی داده نمی‌خواند)."""
     try:

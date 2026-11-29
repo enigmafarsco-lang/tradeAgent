@@ -424,3 +424,17 @@ def test_the_prompt_is_small_enough_for_a_cpu_model(tmp_path) -> None:
     assert len(text) < 1200, f"پرامپت بلند = انتظار طولانی روی CPU ({len(text)} کاراکتر)"
     assert "f" in digest and "c" in digest and len(digest["c"]) <= 8
     assert len(PREDICT_PROMPT.format(horizon=3, digest=text)) < 2000
+
+
+def test_missing_data_says_where_it_looked(tmp_path, monkeypatch) -> None:
+    """«فایل پیدا نشد» بی‌فایده است؛ باید بگوید کجاها گشت."""
+    from tradeagent.lab import data_report
+
+    empty = tmp_path / "nowhere"
+    (empty / "logs").mkdir(parents=True)
+    (empty / "logs" / "other_thing.jsonl").write_text("{}\n", encoding="utf-8")
+    monkeypatch.chdir(empty)
+    text = data_report("XAUUSD_i")
+    assert "0 فایل XAUUSD_i" in text
+    assert "TRADEAGENT_TICK_LOGS" in text
+    assert str(empty) in text
