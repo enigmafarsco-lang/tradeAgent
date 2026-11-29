@@ -66,10 +66,16 @@ PY
     echo "   ✗ فهرست فایل خالی بود."
     return 1
   fi
+  # اگر safetensors هست، همان کافی است — bin هم‌ارز را نصف حجم بی‌خود دانلود نکن
+  HAS_SAFE=0
+  printf '%s\n' "$FILES" | grep -q '\.safetensors$' && HAS_SAFE=1
   FAILED=0
   while IFS= read -r f; do
     [ -z "$f" ] && continue
     want_file "$f" || continue
+    if [ "$HAS_SAFE" = "1" ]; then
+      case "$f" in *.bin) echo "   – $f (همان وزن‌ها به شکل safetensors هست)"; continue ;; esac
+    fi
     mkdir -p "$DEST/$(dirname "$f")"
     if [ -s "$DEST/$f" ]; then
       echo "   ✓ $f (از قبل هست)"

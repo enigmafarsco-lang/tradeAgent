@@ -625,7 +625,8 @@ def cmd_studio(cfg: Any, args: Any) -> int:
         # مدل‌های بنیادی از پیش آموزش‌دیده — همان سنجش، مدل دیگر
         want_tsfm = bool(getattr(args, "tsfm", None)) or args.predictor == "tsfm"
         if want_tsfm:
-            from .tsfm import ZOO, build_forecaster, installed, spec, torch_info, tsfm_table
+            from .tsfm import (ZOO, build_forecaster, free_gpu, installed, spec, torch_info,
+                               tsfm_table)
 
             info = torch_info()
             requested = getattr(args, "tsfm", None) or "chronos"
@@ -687,6 +688,9 @@ def cmd_studio(cfg: Any, args: Any) -> int:
                     print(f"  | {kind} | {h} | {sc['n']} | **{sc['hit_pct']}%** "
                           f"({sc['directional']}) | {need}% | {gap_s} | {sc['flat_pct']}% | {secs} |")
                     done_any = True
+                # مدل بعدی روی همان کارت جا شود، نه اینکه با OOM رد شود
+                del forecaster
+                free_gpu()
             if not done_any:
                 print("  هیچ مدلی نصب نبود. با `./scripts/studio.sh --tsfm-list` ببین چه چیزی "
                       "نصب است و با ./scripts/install-tsfm.sh <نام> نصب کن.")

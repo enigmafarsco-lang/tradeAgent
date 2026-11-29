@@ -196,6 +196,23 @@ def installed(kind: str) -> tuple[bool, str]:
     return True, f"{module} نصب است"
 
 
+def free_gpu() -> None:
+    """بین دو مدل، حافظهٔ کارت را آزاد می‌کند — وگرنه مدل دوم روی ۶ گیگ جا نمی‌شود."""
+    import gc
+
+    gc.collect()
+    try:
+        import torch                                    # noqa: PLC0415
+    except Exception:                                   # noqa: BLE001
+        return
+    try:
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+            torch.cuda.ipc_collect()
+    except Exception:                                   # noqa: BLE001
+        pass
+
+
 def _f(z: float) -> float:
     return 1.0 / (1.0 + math.exp(-max(-30.0, min(30.0, z))))
 
@@ -318,18 +335,22 @@ def _moirai_forecaster(sp: dict[str, Any], model: str | None,
         batch = torch.tensor([[c.close for c in w] for w in windows],
                              dtype=torch.float32).unsqueeze(-1).to(dev)
         with torch.no_grad():
-            dist = model_obj(past_target=batch,
-                             past_observed_target=torch.ones_like(batch, dtype=torch.bool),
-                             past_is_pad=torch.zeros(batch.shape[:2], dtype=torch.bool).to(dev))
-            samples = dist.sample((100,)).cpu().numpy()
-        while samples.ndim > 3:                  # (100, batch, h, 1) → (100, batch, h)
-            samples = samples[..., 0]
+            # خروجی یک تنسور است، نه توزیع: (batch, sample, h, *tgt)
+            samples = model_obj(
+                past_target=batch,
+                past_observed_target=torch.ones_like(batch, dtype=torch.bool),
+                past_is_pad=torch.zeros(batch.shape[:2], dtype=torch.bool).to(dev),
+                num_samples=100,
+            )
+        arr = samples.detach().cpu().numpy()
+        while arr.ndim > 4:                       # (batch, sample, h, 1) → (batch, sample, h)
+            arr = arr[..., 0]
         out: list[Forecast] = []
         for j, w in enumerate(windows):
-            path_h = samples[:, j, :]
-            med = float(np_median(path_h[:, -1]))
-            lo = float(np_quantile(path_h[:, -1], 0.1))
-            hi = float(np_quantile(path_h[:, -1], 0.9))
+            path_h = arr[j, :, -1]
+            med = float(np_median(path_h))
+            lo = float(np_quantile(path_h, 0.1))
+            hi = float(np_quantile(path_h, 0.9))
             if lo == hi:            # پراکندگی صفر: باند تجربی
                 lo, hi = _empirical_band([c.close for c in w], horizon, med)
             out.append(Forecast(median=med, q10=min(lo, med), q90=max(hi, med)))

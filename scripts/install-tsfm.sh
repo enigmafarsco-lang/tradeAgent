@@ -71,7 +71,8 @@ case "$WHAT" in
   # این دو بسته نسخه‌های قدیمی numpy/transformers را زورکی پایین می‌آورند و مدل‌های
   # قبلی را می‌شکنند؛ پس بدون وابستگی نصب می‌شوند و وابستگی مشترک پایین‌تر پین می‌شود.
   moirai)       PIP_PKG="--no-deps uni2ts"
-                PIP_EXTRA_PKGS="gluonts lightning jaxtyping einops hydra-core"
+                # jaxtyping 0.3 خودش jax می‌خواهد؛ بدون آن uni2ts اصلاً import نمی‌شود
+                PIP_EXTRA_PKGS="gluonts lightning jaxtyping einops hydra-core jax"
                 WEIGHTS="Salesforce/moirai-1.0-R-small" ;;
   moment)       PIP_PKG="--no-deps momentfm";         WEIGHTS="AutonLab/MOMENT-1-large" ;;
   kronos)       CLONE_KRONOS=1; WEIGHTS="NeoQuasar/Kronos-small NeoQuasar/Kronos-Tokenizer-base" ;;

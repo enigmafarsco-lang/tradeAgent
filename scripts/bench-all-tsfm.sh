@@ -34,10 +34,12 @@ PY
 READY=""
 for m in $MODELS; do
   read -r PKG WTS <<<"$(state "$m")"
-  if [ "$SKIP_INSTALL" != "1" ] && { [ "$PKG" = "0" ] || [ "$WTS" = "0" ]; }; then
+  # هر مدل «نصب-بعد-سنجش» می‌شود: نصب سریع است و همان بار اول ثابت می‌کند مدل بالا می‌آید
+  if [ "$SKIP_INSTALL" != "1" ]; then
     echo "══ نصب $m ═══════════════════════════════════════════════════════"
-    # خروجی زنده روی صفحه (نه فقط در لاگ) — تا دلیل شکست معلوم باشد
-    ./scripts/install-tsfm.sh "$m" 2>&1 | tee -a "$LOG"
+    # خروجی زنده روی صفحه (نه فقط در لاگ) — بدون سطرهای تکراری pip
+    ./scripts/install-tsfm.sh "$m" 2>&1 | tee -a "$LOG" \
+      | grep -vE "Requirement already satisfied|already satisfied|^\s*$" || true
     if [ "${PIPESTATUS[0]}" != "0" ]; then
       echo "   ⚠ $m نصب نشد — رد می‌شوم. دلیل (سه خط آخر):"
       tail -n 3 "$LOG" | sed 's/^/     /'
