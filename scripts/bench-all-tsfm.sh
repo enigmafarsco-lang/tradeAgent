@@ -19,6 +19,7 @@ DATA="${DATA:-$HOME/trade-mcp/logs}"
 LOG="${LOG:-$HOME/trade-mcp/tsfm-bench.log}"
 MODELS="${MODELS:-chronos chronos-base chronos2 timesfm moirai moment kronos}"
 HORIZONS="${HORIZONS:-1,3,5,10,15}"
+SKIP_INSTALL="${SKIP_INSTALL:-0}"
 mkdir -p "$(dirname "$LOG")"
 
 state() {   # state <مدل> → pkg|weights (0/1 0/1)
