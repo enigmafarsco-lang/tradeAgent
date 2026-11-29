@@ -11,3 +11,18 @@
 ```bash
 git add reports/studio && git commit -m "review: $(date -u +%FT%TZ)" && git push
 ```
+
+## اگر `git pull` گفت «untracked files would be overwritten»
+
+یعنی نسخهٔ محلی گزارش با نسخهٔ مخزن جابه‌جا می‌شود. یک بار پاکش کن و بعد پول:
+
+```bash
+rm -f reports/studio/review.md reports/studio/review.csv reports/studio/review.json
+git pull --ff-only
+```
+
+فایل‌ها با اولین «قدم بعد» در اپ دوباره ساخته می‌شوند. برای پوش هم فقط:
+
+```bash
+./scripts/review-push.sh
+```
