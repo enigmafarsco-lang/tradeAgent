@@ -41,6 +41,15 @@ BACKENDS: dict[str, dict[str, Any]] = {
 
 QUANTILES = (0.1, 0.5, 0.9)
 
+#: وزن‌ها به‌جای HuggingFace hub از این پوشه هم خوانده می‌شوند (پروکسی SOCKS با hub کار نمی‌کند)
+MODEL_CACHE = Path(os.environ.get("TRADEAGENT_TSFM_CACHE",
+                                  Path.home() / ".cache" / "tradeagent" / "tsfm"))
+
+
+def model_dir(model_id: str) -> Path:
+    """پوشهٔ وزن‌های یک مدل: ~/.cache/tradeagent/tsfm/amazon__chronos-bolt-small"""
+    return MODEL_CACHE / model_id.replace("/", "__")
+
 
 def torch_info() -> dict[str, Any]:
     """کارت گرافیک را از خود torch بپرس، نه از حدس. (درسِ CPU/GPU قبلی)"""
@@ -100,10 +109,14 @@ def _chronos_forecaster(model: str | None, device: str | None) -> Callable[..., 
 
     name = model or BACKENDS["chronos"]["model"]
     dev = device or torch_info().get("device", "cpu")
-    pipe = BaseChronosPipeline.from_pretrained(
-        name, device_map=dev,
-        torch_dtype=torch.bfloat16 if dev.startswith("cuda") else torch.float32,
-    )
+    dtype = torch.bfloat16 if dev.startswith("cuda") else torch.float32
+    local = model_dir(name)
+    if (local / "config.json").exists():
+        # وزن‌ها از قبل با scripts/fetch-tsfm-model.sh دانلود شده‌اند: هیچ تماسی با اینترنت
+        pipe = BaseChronosPipeline.from_pretrained(str(local), device_map=dev, torch_dtype=dtype,
+                                                   local_files_only=True)
+    else:
+        pipe = BaseChronosPipeline.from_pretrained(name, device_map=dev, torch_dtype=dtype)
 
     def run(windows: Sequence[Sequence[Candle]], horizon: int) -> list[Forecast]:
         ctx = [torch.tensor([c.close for c in w], dtype=torch.float32) for w in windows]
@@ -130,7 +143,9 @@ def _kronos_forecaster(model: str | None, device: str | None) -> Callable[..., l
     tok_name = "NeoQuasar/Kronos-Tokenizer-base"
     model_name = model or BACKENDS["kronos"]["model"]
     dev = device or torch_info().get("device", "cpu")
-    tokenizer = KronosTokenizer.from_pretrained(tok_name)
+    tok_local = model_dir(tok_name)
+    tokenizer = (KronosTokenizer.from_pretrained(str(tok_local))
+                 if (tok_local / "config.json").exists() else KronosTokenizer.from_pretrained(tok_name))
     net = Kronos.from_pretrained(model_name)
     predictor = KronosPredictor(net, tokenizer, device=dev, max_context=512)
 

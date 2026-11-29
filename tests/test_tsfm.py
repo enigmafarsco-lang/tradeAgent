@@ -88,3 +88,35 @@ def test_quantile_tensor_turns_into_one_forecast_per_window() -> None:
     assert out[1].median == 50.0
     single = forecasts_from_quantiles(q[0:1])
     assert single[0].median == 5.0
+
+
+def test_local_weights_are_preferred_over_huggingface(tmp_path, monkeypatch) -> None:
+    """اگر وزن‌ها با fetch-tsfm-model.sh دانلود شده باشند، هیچ تماسی با اینترنت نباید بزند."""
+    pytest.importorskip("torch")
+    chronos = pytest.importorskip("chronos")
+    from tradeagent import tsfm
+
+    monkeypatch.setattr(tsfm, "MODEL_CACHE", tmp_path / "tsfm")
+    local = tsfm.model_dir("amazon/chronos-bolt-small")
+    local.mkdir(parents=True)
+    (local / "config.json").write_text("{}", encoding="utf-8")
+
+    seen: dict[str, object] = {}
+
+    class FakePipe:
+        @staticmethod
+        def from_pretrained(name, **kw):            # noqa: ANN001, ANN003
+            seen["name"] = name
+            seen["kw"] = kw
+            return "pipe"
+
+    monkeypatch.setattr(chronos.BaseChronosPipeline, "from_pretrained", FakePipe.from_pretrained)
+    tsfm._chronos_forecaster(None, "cpu")
+    assert seen["name"] == str(local)
+    assert seen["kw"].get("local_files_only") is True
+
+    # بدون پوشهٔ محلی، همان شناسهٔ huggingface باید برود
+    (local / "config.json").unlink()
+    tsfm._chronos_forecaster(None, "cpu")
+    assert seen["name"] == "amazon/chronos-bolt-small"
+    assert "local_files_only" not in seen["kw"]

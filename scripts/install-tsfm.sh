@@ -86,6 +86,20 @@ if [ "$WHAT" = "kronos" ] || [ "$WHAT" = "both" ]; then
   echo "   (KRONOS_PATH پیش‌فرض ~/Kronos است؛ اگر جای دیگری بردی ست کن)"
 fi
 
+if [ "$WHAT" = "chronos" ] || [ "$WHAT" = "both" ]; then
+  echo "── وزن‌های مدل (بدون hub، با curl تا پروکسی SOCKS هم کار کند) ────"
+  MODEL_ID="${TSFM_MODEL:-amazon/chronos-bolt-small}"
+  DEST_DIR="${TRADEAGENT_TSFM_CACHE:-$HOME/.cache/tradeagent/tsfm}/${MODEL_ID//\//__}"
+  if [ -s "$DEST_DIR/config.json" ]; then
+    echo "   از قبل هست: $DEST_DIR"
+  else
+    ./scripts/fetch-tsfm-model.sh "$MODEL_ID" || {
+      echo "   ⚠ دانلود نشد. یک‌بار دستی امتحان کن:"
+      echo "     TSFM_PROXY=socks5h://127.0.0.1:10808 ./scripts/fetch-tsfm-model.sh"
+    }
+  fi
+fi
+
 echo "── آزمون سالم بودن زنجیرهٔ واردات ───────────────────────────────"
 "$PY" - <<'PYEOF'
 import numpy, pandas, scipy  # noqa: F401
