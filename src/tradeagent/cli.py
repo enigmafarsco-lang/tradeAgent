@@ -460,8 +460,8 @@ def cmd_studio(cfg: Any, args: Any) -> int:
             return 1
         cands = probe.candles
         print(f"  داده: {len(cands)} کندل M1 · آموزش راه‌رونده (هیچ نگاهی به آینده)")
-        print("  | افق | نمونه | مدل یادگیرنده | همیشه بالا | خنثی | خالص bp |")
-        print("  | --- | --- | --- | --- | --- | --- |")
+        print("  | افق | نمونه | مدل یادگیرنده | همیشه بالا | خنثی | تساوی | خالص bp |")
+        print("  | --- | --- | --- | --- | --- | --- | --- |")
         for h in (1, 2, 3):
             out = walk_forward(cands, h)
             if not out.get("ok"):
@@ -469,7 +469,8 @@ def cmd_studio(cfg: Any, args: Any) -> int:
                 continue
             sc = score(out["preds"], cands, h, args.cost_bp)
             print(f"  | {h} | {sc['n']} | **{sc['hit_pct']}%** ({sc['directional']} تصمیم) | "
-                  f"{sc['always_up_pct']}% | {sc['flat_pct']}% | {sc['net_bp']:+.1f} |")
+                  f"{sc['always_up_pct']}% | {sc['flat_pct']}% | {sc['ties_pct']}% | {sc['net_bp']:+.1f} |")
+        print("  «تساوی» = کندل‌هایی که قیمتشان دقیقاً تغییر نکرد؛ برای هر دو جهت باخت شمرده می‌شوند.")
         print("  اگر ستون مدل از «همیشه بالا» جلوتر نبود، مدل یادگیرنده هم روی این داده لبه ندارد.")
         return 0
 

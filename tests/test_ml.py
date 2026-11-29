@@ -53,3 +53,24 @@ def test_predict_map_is_ready_for_the_studio() -> None:
 def test_too_little_data_is_reported_not_crashed() -> None:
     out = walk_forward(series(80), 1, min_train=150)
     assert out["ok"] is False and "کافی" in out["error"]
+
+
+def test_a_flat_price_is_a_miss_for_both_directions() -> None:
+    """کندلی که قیمتش تغییر نکرد، «برد» برای فروش نیست؛ همین باعث ۵۷٪ کاذب شده بود."""
+    from tradeagent.ml import score
+
+    preds = [{"i": 0, "p_up": 0.2, "direction": "down", "actual_up": False, "actual_bp": 0.0},
+             {"i": 1, "p_up": 0.2, "direction": "down", "actual_up": False, "actual_bp": -5.0}]
+    out = score(preds)
+    assert out["ties"] == 1
+    assert out["hit_pct"] == 50.0          # فقط یکی درست است، نه هر دو
+
+
+def test_tie_candles_still_receive_a_prediction() -> None:
+    candles = series(400)
+    for i in range(200, 400, 7):           # چند کندل بدون تغییر قیمت
+        candles[i] = Candle(t=candles[i].t, open=candles[i - 1].close, high=candles[i - 1].close,
+                            low=candles[i - 1].close, close=candles[i - 1].close, ticks=5)
+    out = walk_forward(candles, 1, min_train=150)
+    indices = {p["i"] for p in out["preds"]}
+    assert 200 in indices or any(i in indices for i in range(200, 250))

@@ -32,8 +32,12 @@ def _vector(feats: dict[str, Any]) -> list[float] | None:
     return row
 
 
-def samples(candles: Sequence[Candle], horizon: int) -> tuple[list[list[float]], list[int], list[int]]:
-    """(X, y, index) برای هر کندلی که افقش کامل شده است. y=1 یعنی کندل بعدی بالاتر بسته شد."""
+def samples(candles: Sequence[Candle], horizon: int) -> tuple[list[list[float]], list[int | None], list[int]]:
+    """(X, y, index) برای هر کندلی که افقش کامل شده است.
+
+    y=1 یعنی بالاتر بسته شد، y=0 پایین‌تر، و y=None یعنی دقیقاً بدون تغییر (نمونهٔ آموزش نیست،
+    ولی چون در فهرست است، پیش‌بینی برایش ساخته می‌شود).
+    """
     xs: list[list[float]] = []
     ys: list[int] = []
     idx: list[int] = []
@@ -44,8 +48,9 @@ def samples(candles: Sequence[Candle], horizon: int) -> tuple[list[list[float]],
         row = _vector(feats)
         if row is None:
             continue
+        move = candles[i + horizon].close - candles[i].close
         xs.append(row)
-        ys.append(1 if candles[i + horizon].close > candles[i].close else 0)
+        ys.append(None if move == 0.0 else (1 if move > 0 else 0))
         idx.append(i)
     return xs, ys, idx
 
@@ -111,12 +116,23 @@ def walk_forward(
         return {"ok": False, "error": f"دادهٔ کافی نیست ({len(xs)} نمونه، {min_train + 20} لازم)"}
     model: Logistic | None = None
     preds: list[dict[str, Any]] = []
+    train_x: list[list[float]] = []
+    train_y: list[int] = []
+    for j in range(min_train):
+        if ys[j] is not None:
+            train_x.append(xs[j])
+            train_y.append(int(ys[j]))
     for k in range(min_train, len(xs)):
         if model is None or (k - min_train) % refit_every == 0:
-            model = Logistic().fit(xs[:k], ys[:k])
+            train_x = [xs[j] for j in range(k) if ys[j] is not None]
+            train_y = [int(ys[j]) for j in range(k) if ys[j] is not None]
+            model = Logistic().fit(train_x, train_y)
         p = model.prob(xs[k])
         direction = "up" if p > 0.5 + margin else "down" if p < 0.5 - margin else "flat"
-        preds.append({"i": idx[k], "p_up": round(p, 4), "direction": direction, "actual_up": ys[k]})
+        move = candles[idx[k] + horizon].close - candles[idx[k]].close
+        preds.append({"i": idx[k], "p_up": round(p, 4), "direction": direction,
+                      "actual_up": bool(ys[k]) if ys[k] is not None else False,
+                      "actual_bp": round(move / candles[idx[k]].close * 1e4, 3)})
     return {"ok": True, "preds": preds, "samples": len(xs), "trained_on": min_train}
 
 
@@ -156,7 +172,9 @@ def score(preds: Sequence[dict[str, Any]], candles: Sequence[Candle] | None = No
           horizon: int = 1, cost_bp: float = 1.0) -> dict[str, Any]:
     """دقت جهت‌دار، سهم خنثی و دقت مبنا (همیشه بالا) روی همان کندل‌ها."""
     directional = [p for p in preds if p["direction"] != "flat"]
-    hits = sum(1 for p in directional if (p["direction"] == "up") == p["actual_up"])
+    hits = sum(1 for p in directional
+               if (p["direction"] == "up" and p["actual_up"])
+               or (p["direction"] == "down" and not p["actual_up"] and p.get("actual_bp", 0.0) < 0))
     ups = sum(1 for p in preds if p["actual_up"])
     net = 0.0
     if candles is not None:
@@ -167,8 +185,11 @@ def score(preds: Sequence[dict[str, Any]], candles: Sequence[Candle] | None = No
             move = (candles[i + horizon].close / candles[i].close - 1.0) * 1e4
             side = 1 if p["direction"] == "up" else -1
             net += side * move - cost_bp
+    ties = sum(1 for p in preds if p.get("actual_bp") == 0.0)
     return {
         "n": len(preds),
+        "ties": ties,
+        "ties_pct": round(100.0 * ties / len(preds), 1) if preds else 0.0,
         "directional": len(directional),
         "hit_pct": round(100.0 * hits / len(directional), 1) if directional else 0.0,
         "flat_pct": round(100.0 * (len(preds) - len(directional)) / len(preds), 1) if preds else 0.0,
