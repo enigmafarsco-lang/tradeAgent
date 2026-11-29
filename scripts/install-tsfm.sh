@@ -174,6 +174,12 @@ echo "── آزمون: کارت، سرعت، یک پیش‌بینی واقعی
 export PYTHONPATH="src${PYTHONPATH:+:$PYTHONPATH}"
 # سنجش سالم بودن: اگر وزن نیامده بود این هم شکست می‌خورد، ولی نباید نصب را «ناموفق» جا بزند
 "$PY" -m tradeagent.cli studio --tsfm-selftest --tsfm "$WHAT" || {
+  if [ "$WHAT" = "moment" ]; then
+    # MOMENT خودش می‌گوید فقط سر بازسازی آموزش دیده؛ سر forecast آموزش‌ندیده است
+    echo "   ⚠ moment بار نشد (کارت ۶ گیگی/پروسهٔ دیگر) — عدد zero-shot آن هم معنا ندارد"
+    echo "     اگر فقط برای کنجکاوی می‌خواهی: --tsfm moment --tsfm-device cpu --tsfm-stride 10"
+    exit 0
+  fi
   echo "   ⚠ آزمون بار کردن $WHAT رد شد — با TSFM_PROXY=… ./scripts/install-tsfm.sh $WHAT دوباره بزن"
   exit 1
 }

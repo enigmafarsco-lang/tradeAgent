@@ -649,6 +649,9 @@ def cmd_studio(cfg: Any, args: Any) -> int:
                 except RuntimeError as exc:
                     print(f"  | {kind} | — | — | {exc} | — | — | — | — |")
                     continue
+                if kind == "moment" and requested == "all":
+                    print(f"  | moment | — | — | رد شد: {spec(kind)['note']} | — | — | — | — |")
+                    continue
                 ok, why = installed(kind)
                 if not ok:
                     print(f"  | {kind} | — | — | نصب نیست — {why} | — | — | — | — |")

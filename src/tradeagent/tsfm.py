@@ -86,6 +86,11 @@ ZOO: dict[str, dict[str, Any]] = {
         "pip": "momentfm",
         "install": "./scripts/install-tsfm.sh moment",
         "batch": 2,
+        # خود کتابخانه هشدار می‌دهد: «Only reconstruction head is pre-trained»؛
+        # سر پیش‌بینی آموزش ندیده، پس عدد zero-shot آن معنا ندارد.
+        "skip_in_all": True,
+        "note": "سر forecast آموزش ندیده (خود MOMENT هشدار می‌دهد) — با --tsfm moment "
+                "دستی اجرا می‌شود ولی عددش را باور نکن",
     },
     "kronos": {
         "family": "kronos",
@@ -330,9 +335,11 @@ def _moirai_forecaster(sp: dict[str, Any], model: str | None,
 
     def _wrap(horizon: int) -> Any:
         if horizon not in cache:
+            # «auto» در uni2ts روی دنباله‌ای به طول ctx+افق کار می‌کند و ما آینده را
+            # نداریم؛ پس patch ثابت ۳۲ (ctx باید بر آن بخش‌پذیر باشد).
             cache[horizon] = MoiraiForecast(
                 module=module, prediction_length=horizon, context_length=ctx_len,
-                patch_size="auto", num_samples=100, target_dim=1,
+                patch_size=32, num_samples=100, target_dim=1,
                 feat_dynamic_real_dim=0, past_feat_dynamic_real_dim=0,
             ).to(dev).eval()
         return cache[horizon]
