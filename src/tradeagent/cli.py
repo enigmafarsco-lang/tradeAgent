@@ -931,9 +931,13 @@ def _bench_tsfm_zoo(cands: Any, args: Any) -> int:
                 no = _nonoverlap_stats(tbl, cands, h, args.cost_bp)
                 hac_s = f"{hac['net_bp']:+.2f}bp | {hac['t']:+.2f} ({hac['n']})"
                 # کنترل هم‌سان: روی همان کندل‌هایی که مدل تصمیم گرفته، «همیشه بالا» چه می‌کرد؟
-                same = {i: {"direction": "up"} for i, v in tbl.items() if v.get("direction")}
-                mc = _hac_stats(same, cands, h, args.cost_bp)
-                mc_s = (f"{mc['net_bp']:+.2f}bp | t {mc['t']:+.2f}" if mc["n"] else "—")
+                # اگر مدل فقط «شورت‌باز» باشد، در بازار نزولی سود می‌دهد بی‌آنکه چیزی بداند؛
+                # پس هر دو کنترل هم‌سان (همیشه بالا و همیشه پایین) را کنار هم می‌گذاریم.
+                idx = [i for i, v in tbl.items() if v.get("direction")]
+                up = _hac_stats({i: {"direction": "up"} for i in idx}, cands, h, args.cost_bp)
+                dn = _hac_stats({i: {"direction": "down"} for i in idx}, cands, h, args.cost_bp)
+                mc_s = (f"↑ {up['net_bp']:+.2f} (t {up['t']:+.2f}) · ↓ {dn['net_bp']:+.2f} "
+                        f"(t {dn['t']:+.2f})" if idx else "—")
                 no_s = (f"{no['net_bp']:+.2f}bp · t {no['t']:+.2f} · {no['n']} معامله"
                         if no["n"] else "—")
                 hs = _half_stats(tbl, cands, h, args.cost_bp)
