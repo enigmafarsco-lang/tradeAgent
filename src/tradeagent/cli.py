@@ -404,6 +404,36 @@ def cmd_lab_all(cfg: Any, args: Any) -> int:
     return 0
 
 
+def _nonoverlap_stats(tbl: dict, cands: Any, horizon: int, cost_bp: float) -> dict:
+    """فقط تصمیم‌هایی که افقشان هم‌پوشانی ندارد؛ pnl هر معامله و t واقعی."""
+    import math
+
+    kept: list[int] = []
+    last = -10 ** 9
+    for i in sorted(tbl):
+        if not tbl[i].get("direction"):
+            continue
+        if i - last >= horizon:
+            kept.append(i)
+            last = i
+    if not kept:
+        return {"n": 0, "hit_pct": 0.0, "net_bp": 0.0, "t": 0.0}
+    pnls, hits = [], []
+    for i in kept:
+        move = (cands[i + horizon].close - cands[i].close) / cands[i].close * 1e4
+        sign = 1.0 if tbl[i]["direction"] == "up" else -1.0
+        pnls.append(sign * move - cost_bp)
+        hits.append((move > 0) == (sign > 0))
+    n = len(kept)
+    mean = sum(pnls) / n
+    var = sum((x - mean) ** 2 for x in pnls) / max(1, n - 1)
+    sd = math.sqrt(var)
+    t = mean / (sd / math.sqrt(n)) if sd > 1e-6 else 0.0
+    t = max(-99.0, min(99.0, t))          # پراکندگی صفر = t بی‌معنا، نه بی‌نهایت
+    return {"n": n, "hit_pct": round(100.0 * sum(hits) / n, 1),
+            "net_bp": round(mean, 2), "t": round(t, 2)}
+
+
 def _bench_tsfm_zoo(cands: Any, args: Any) -> int:
     """سنجش مدل‌های بنیادی روی همان کندل‌ها — یک جدول برای هر مدل × افق."""
     from .ml import breakeven_table, score
@@ -474,8 +504,12 @@ def _bench_tsfm_zoo(cands: Any, args: Any) -> int:
                 gap = round(need - sc["hit_pct"], 1) if need is not None else None
                 gap_s = (f"{gap:+.1f}{' ✅' if gap is not None and gap <= 0 else ''}"
                          if gap is not None else "—")
+                no = _nonoverlap_stats(tbl, cands, h, args.cost_bp)
+                no_s = (f"{no['net_bp']:+.2f}bp | {no['t']:+.2f} ({no['n']} معامله)"
+                        if no["n"] else "— | —")
                 print(f"  | {kind} | {h} | {sc['n']} | **{sc['hit_pct']}%** "
-                      f"({sc['directional']}) | {need}% | {gap_s} | {sc['flat_pct']}% | {secs} |")
+                      f"({sc['directional']}) | {need}% | {gap_s} | {no_s} | "
+                      f"{sc['flat_pct']}% | {secs} |")
                 done_any = True
             # مدل بعدی روی همان کارت جا شود، نه اینکه با OOM رد شود
             del forecaster
