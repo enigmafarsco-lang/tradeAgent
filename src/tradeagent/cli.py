@@ -408,6 +408,33 @@ def cmd_lab_all(cfg: Any, args: Any) -> int:
     return 0
 
 
+def _hac_stats(tbl: dict, cands: Any, horizon: int, cost_bp: float) -> dict:
+    """همهٔ تصمیم‌ها را نگه می‌دارد ولی هم‌بستگی سریالی را در خطای معیار حساب می‌کند
+    (Newey–West). دورانداختن ۹۸٪ نمونه (روش بدون هم‌پوشانی) قدرت آزمون را می‌کُشد."""
+    import math
+
+    rows: list[float] = []
+    for i in sorted(tbl):
+        if not tbl[i].get("direction"):
+            continue
+        move = (cands[i + horizon].close - cands[i].close) / cands[i].close * 1e4
+        sign = 1.0 if tbl[i]["direction"] == "up" else -1.0
+        rows.append(sign * move - cost_bp)
+    n = len(rows)
+    if n < 3:
+        return {"n": n, "net_bp": round(sum(rows) / n, 2) if n else 0.0, "t": 0.0}
+    mean = sum(rows) / n
+    dev = [x - mean for x in rows]
+    lag = max(1, min(horizon, n - 1))
+    var = sum(d * d for d in dev) / n
+    for k in range(1, lag + 1):
+        cov = sum(dev[t] * dev[t - k] for t in range(k, n)) / n
+        var += 2.0 * (1.0 - k / (lag + 1.0)) * cov
+    se = math.sqrt(max(var, 1e-12) / n)
+    t = mean / se if se > 0 else 0.0
+    return {"n": n, "net_bp": round(mean, 2), "t": round(max(-99.0, min(99.0, t)), 2)}
+
+
 def _nonoverlap_stats(tbl: dict, cands: Any, horizon: int, cost_bp: float) -> dict:
     """فقط تصمیم‌هایی که افقشان هم‌پوشانی ندارد؛ pnl هر معامله و t واقعی."""
     import math
@@ -465,8 +492,9 @@ def _bench_tsfm_zoo(cands: Any, args: Any) -> int:
                         if x.strip()]
         except ValueError:
             horizons = [1, 2, 3]
-        print("  | مدل | افق | نمونه | دقت جهت‌دار | لازم برای سربه‌سر | فاصله | خنثی | ثانیه |")
-        print("  | --- | --- | --- | --- | --- | --- | --- | --- |")
+        print("  | مدل | افق | نمونه | دقت جهت‌دار | لازم برای سربه‌سر | فاصله | "
+              "خالص bp/معامله · t (HAC) | بدون هم‌پوشانی | خنثی | ثانیه |")
+        print("  | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
         done_any = False
         for kind in kinds:
             try:
@@ -513,11 +541,13 @@ def _bench_tsfm_zoo(cands: Any, args: Any) -> int:
                 gap = round(need - sc["hit_pct"], 1) if need is not None else None
                 gap_s = (f"{gap:+.1f}{' ✅' if gap is not None and gap <= 0 else ''}"
                          if gap is not None else "—")
+                hac = _hac_stats(tbl, cands, h, args.cost_bp)
                 no = _nonoverlap_stats(tbl, cands, h, args.cost_bp)
-                no_s = (f"{no['net_bp']:+.2f}bp | {no['t']:+.2f} ({no['n']} معامله)"
-                        if no["n"] else "— | —")
+                hac_s = f"{hac['net_bp']:+.2f}bp | {hac['t']:+.2f} ({hac['n']})"
+                no_s = (f"{no['net_bp']:+.2f}bp · t {no['t']:+.2f} · {no['n']} معامله"
+                        if no["n"] else "—")
                 print(f"  | {kind} | {h} | {sc['n']} | **{sc['hit_pct']}%** "
-                      f"({sc['directional']}) | {need}% | {gap_s} | {no_s} | "
+                      f"({sc['directional']}) | {need}% | {gap_s} | {hac_s} | {no_s} | "
                       f"{sc['flat_pct']}% | {secs} |")
                 done_any = True
             # مدل بعدی روی همان کارت جا شود، نه اینکه با OOM رد شود
