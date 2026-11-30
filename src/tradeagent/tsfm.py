@@ -190,43 +190,123 @@ def torch_info() -> dict[str, Any]:
                 "torch": getattr(torch, "__version__", "?")}
 
 
-def _nvidia_smi_line() -> str:
-    import subprocess                               # noqa: PLC0415
+def _run(cmd: list[str], timeout: int = 8) -> tuple[int, str, str]:
+    import subprocess                                  # noqa: PLC0415
 
-    for cmd in (["nvidia-smi", "--query-gpu=name,driver_version", "--format=csv,noheader"],
-                ["nvidia-smi"]):
-        try:
-            out = subprocess.run(cmd, capture_output=True, text=True, timeout=8)
-        except Exception:                           # noqa: BLE001
-            continue
-        line = (out.stdout or "").strip().splitlines()
-        if out.returncode == 0 and line:
-            return line[0][:90]
-        if (out.stderr or "").strip():
-            return (out.stderr.strip().splitlines()[0])[:90]
-    return "پیدا نشد"
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except FileNotFoundError:
+        return 127, "", "not found"
+    except Exception as exc:                           # noqa: BLE001
+        return 126, "", type(exc).__name__
+    return out.returncode, out.stdout or "", out.stderr or ""
+
+
+def _first_line(text: str, limit: int = 90) -> str:
+    for line in (text or "").strip().splitlines():
+        if line.strip():
+            return line.strip()[:limit]
+    return ""
+
+
+def probe_gpu() -> dict[str, Any]:
+    """شواهد سخت دربارهٔ کارت — مستقل از torch، تا حتی وقتی torch لنگ است جواب بدهد."""
+    import os                                          # noqa: PLC0415
+    from pathlib import Path as _P                      # noqa: PLC0415
+
+    ev: dict[str, Any] = {"env": os.environ.get("CUDA_VISIBLE_DEVICES")}
+    ev["driver_node"] = _P("/proc/driver/nvidia/version").exists()
+    ev["driver_ver"] = _first_line(
+        _P("/proc/driver/nvidia/version").read_text(encoding="utf-8", errors="ignore")
+        if ev["driver_node"] else "")
+    ev["modules"] = [ln.split()[0] for ln in
+                     (_P("/proc/modules").read_text(encoding="utf-8", errors="ignore").splitlines()
+                      if _P("/proc/modules").exists() else [])
+                     if ln.startswith("nvidia")]
+    smi = None
+    for path in ("nvidia-smi", "/usr/bin/nvidia-smi", "/usr/local/bin/nvidia-smi",
+                 "/usr/lib/wsl/lib/nvidia-smi"):
+        rc, out, err = _run([path, "--query-gpu=name,driver_version",
+                             "--format=csv,noheader"])
+        if rc == 0 and out.strip():
+            smi = _first_line(out)
+            break
+    ev["smi"] = smi
+    if smi is None:
+        rc, out, err = _run(["nvidia-smi"])
+        ev["smi_err"] = "نصب/در PATH نیست" if rc == 127 else _first_line(err or out)
+    kernel = _first_line(_P("/proc/version").read_text(encoding="utf-8", errors="ignore")) \
+        if _P("/proc/version").exists() else ""
+    ev["wsl"] = "microsoft" in kernel.lower()
+    ev["container"] = _P("/.dockerenv").exists() or _P("/run/.containerenv").exists()
+    ev["dkms"] = None
+    rc, out, _ = _run(["dkms", "status"])
+    if rc == 0:
+        ev["dkms"] = " | ".join(ln.strip() for ln in out.splitlines()[:3])[:110]
+    return ev
+
+
+def gpu_diagnosis() -> tuple[str, list[str]]:
+    """حکم + قدم بعدی. یک جملهٔ روشن، نه فهرست بی‌پایان."""
+    ev = probe_gpu()
+    if ev["env"] == "":
+        return ("CUDA_VISIBLE_DEVICES خالی است — torch عمداً هیچ کارتی نمی‌بیند.",
+                ["unset CUDA_VISIBLE_DEVICES"])
+    if not ev["driver_node"] and not ev["modules"]:
+        if ev["smi"] is None:
+            if ev["container"]:
+                return ("داخل کانتینر هستی و کارت به آن پاس داده نشده.",
+                        ["docker run --gpus all …  (یا اپ را بیرون کانتینر بزن)"])
+            if ev["wsl"]:
+                return ("روی WSL، درایور NVIDIA ویندوز دیده نمی‌شود.",
+                        ["در ویندوز درایور NVIDIA را نصب/به‌روز کن، بعد: "
+                         "/usr/lib/wsl/lib/nvidia-smi"])
+            return ("درایور NVIDIA روی این سیستم لود نشده (نه ماژول، نه nvidia-smi).",
+                    ["sudo apt install --reinstall nvidia-driver-<نسخهٔ سازگار> && sudo reboot",
+                     "یا اگر نصب است: sudo modprobe nvidia"])
+        return ("درایور هست ولی ماژول کرنل لود نشده.",
+                ["sudo modprobe nvidia  (یا: ./scripts/fix_gpu.sh)"])
+    if ev["smi"] is None:
+        return ("درایور هست ولی nvidia-smi پیدا نمی‌شود (PATH/نصب ناقص).",
+                ["export PATH=/usr/bin:$PATH && nvidia-smi",
+                 "یا: sudo apt install --reinstall nvidia-utils-<نسخه>"])
+    return ("درایور و nvidia-smi هستند؛ مشکل در torch/CUDA است.",
+            ["./scripts/install-tsfm.sh repair  (torch هم‌نسخه را برمی‌گرداند)"])
 
 
 def gpu_report() -> str:
-    """ چرا CUDA نیست — با علت‌های رایج و درمانشان."""
+    """چرا CUDA نیست — با شواهد و یک قدم بعدی."""
     info = torch_info()
     if info.get("cuda"):
         return (f"CUDA آماده · {info.get('name')} · torch {info.get('torch')} "
                 f"(cuda {info.get('cuda_build')})")
-    import os                                        # noqa: PLC0415
-    env = os.environ.get("CUDA_VISIBLE_DEVICES")
-    env_s = "<تنظیم نشده>" if env is None else (f"«{env}»" if env else "«خالی» ← همین باعث می‌شود")
-    return "\n".join([
+    ev = probe_gpu()
+    verdict, steps = gpu_diagnosis()
+    lines = [
         "کارت CUDA در دسترس نیست (torch.cuda.is_available() = False).",
-        f"  CUDA_VISIBLE_DEVICES = {env_s}",
-        f"  nvidia-smi: {_nvidia_smi_line()}",
+        f"  حکم: {verdict}",
+        f"  CUDA_VISIBLE_DEVICES = {ev['env'] if ev['env'] is not None else '<تنظیم نشده>'}",
+        f"  /proc/driver/nvidia/version: {'هست — ' + ev['driver_ver'] if ev['driver_node'] else 'نیست'}",
+        f"  ماژول‌های nvidia: {', '.join(ev['modules']) if ev['modules'] else 'هیچ'}",
+        f"  nvidia-smi: {ev['smi'] or ev.get('smi_err') or 'پیدا نشد'}",
         f"  torch {info.get('torch')} · build cuda {info.get('cuda_build')}",
-        "علت‌های رایج و درمان:",
-        "  ۱) درایور بعد از sleep/آپدیت لود نشده → sudo modprobe nvidia (یا یک ری‌استارت)",
-        "  ۲) CUDA_VISIBLE_DEVICES خالی است   → unset CUDA_VISIBLE_DEVICES",
-        "  ۳) کارت را پروسهٔ دیگری قفل کرده   → nvidia-smi، آن پروسه را ببند",
-        "  اگر آگاهانه می‌خواهی روی CPU بسنجی: --tsfm-device cpu",
-    ])
+        "قدم بعدی:",
+    ]
+    lines += [f"  {i}) {s}" for i, s in enumerate(steps, 1)]
+    lines.append("  (اجرای آگاهانه روی CPU: --tsfm-device cpu)")
+    return "\n".join(lines)
+
+
+def try_gpu_fix() -> str:
+    """بدون پرسیدن رمز گیر نمی‌کند: اگر sudo بی‌رمز باشد، ماژول را لود می‌کند."""
+    ev = probe_gpu()
+    tried = []
+    if not ev["driver_node"]:
+        rc, out, err = _run(["sudo", "-n", "modprobe", "nvidia"], timeout=25)
+        tried.append(f"sudo -n modprobe nvidia → کد {rc}" + (f" · {_first_line(err, 60)}" if rc else ""))
+    if not probe_gpu()["driver_node"] and ev["dkms"] is None:
+        tried.append("dkms روی این سیستم نیست")
+    return "\n".join(tried) or "چیزی برای ترمیم پیدا نشد"
 
 
 def default_device(device: str | None = None) -> str:

@@ -117,6 +117,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_studio.add_argument("--tsfm", dest="tsfm", default=None,
                           help="کدام مدل از پیش آموزش‌دیده: chronos | chronos-base | chronos2 | "
                                "timesfm | moirai | moment | kronos | all (همهٔ نصب‌شده‌ها)")
+    p_studio.add_argument("--gpu-fix", dest="gpu_fix", action="store_true",
+                          help="مثل --gpu-check ولی یک بار خودش ماژول را لود می‌کند")
     p_studio.add_argument("--gpu-check", dest="gpu_check", action="store_true",
                           help="آیا CUDA آماده است؟ اگر نه، چرا و درمانش")
     p_studio.add_argument("--tsfm-only", dest="tsfm_only", action="store_true",
@@ -553,10 +555,11 @@ def cmd_studio(cfg: Any, args: Any) -> int:
     # همیشه همان‌جا که git می‌بیند (خودِ فایل‌ها gitignore شده‌اند تا ناخواسته کامیت نشوند)
     report_dir = cfg.root / "reports" / "studio"
 
-    if getattr(args, "gpu_check", False):
-        from .tsfm import torch_info
-        from .tsfm import gpu_report
+    if getattr(args, "gpu_check", False) or getattr(args, "gpu_fix", False):
+        from .tsfm import gpu_report, torch_info, try_gpu_fix
 
+        if getattr(args, "gpu_fix", False) and not torch_info().get("cuda"):
+            print(f"  تلاش ترمیم: {try_gpu_fix()}")
         print(f"  {gpu_report()}")
         return 0 if torch_info().get("cuda") else 1
 

@@ -119,11 +119,15 @@ def test_no_gpu_means_no_silent_cpu(monkeypatch) -> None:
     monkeypatch.setattr(tsfm, "torch_info",
                         lambda: {"ok": True, "cuda": False, "device": "cpu", "name": "CPU",
                                  "torch": "2.x", "cuda_build": "12.4"})
-    monkeypatch.setattr(tsfm, "_nvidia_smi_line", lambda: "پیدا نشد")
+    monkeypatch.setattr(tsfm, "probe_gpu", lambda: {
+        "env": None, "driver_node": False, "driver_ver": "", "modules": [], "smi": None,
+        "smi_err": "نصب/در PATH نیست", "wsl": False, "container": False, "dkms": None})
     with pytest.raises(RuntimeError, match="CUDA_VISIBLE_DEVICES"):
         tsfm.default_device(None)
     assert "CPU" not in tsfm.default_device("cpu")      # فقط با اجازهٔ صریح
-    assert "کارت CUDA در دسترس نیست" in tsfm.gpu_report()
+    report = tsfm.gpu_report()
+    assert "کارت CUDA در دسترس نیست" in report
+    assert "درایور NVIDIA روی این سیستم لود نشده" in report
 
 
 def test_unknown_backend_defaults_are_declared() -> None:
