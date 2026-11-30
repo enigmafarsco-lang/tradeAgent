@@ -642,6 +642,7 @@ def tsfm_table(
     *, ctx: int = 256, stride: int = 1, min_conf: float = 0.0,
     margin: float = 0.55, source: str = "tsfm", batch: int = 16,
     progress: Callable[[int, int], None] | None = None,
+    allow: set[int] | None = None,
 ) -> dict[int, dict[str, Any]]:
     """برای هر کندل، پنجرهٔ گذشته را به مدل می‌دهد و پیش‌بینی را به شکل جدولِ استودیو درمی‌آورد.
 
@@ -653,6 +654,11 @@ def tsfm_table(
     # پنجره باید خودِ کندل تصمیم (i) را هم در بر بگیرد، وگرنه مدل از کندل قبل پیش‌بینی می‌کند
     # و مقایسه با close همین کندل بی‌معنا می‌شود
     indices = list(range(ctx - 1, len(candles) - horizon, max(1, stride)))
+    if allow is not None:
+        # فقط کندل‌هایی که پنجره و افقشان پیوسته است — وگرنه «۶۰ کندل بعد» یعنی چند روز بعد
+        indices = [i for i in indices if i in allow]
+        if not indices:
+            return {}
     table: dict[int, dict[str, Any]] = {}
     done = 0
     for start in range(0, len(indices), batch):

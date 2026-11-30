@@ -146,6 +146,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_studio.add_argument("--history", default=None,
                           help="CSV بارهای M1 (یا پوشه‌اش) از بروکر — دو سال تاریخ الپاری "
                                "به‌جای دو روز لاگ تیک")
+    p_studio.add_argument("--tsfm-contiguous", dest="tsfm_contiguous", action="store_true",
+                          help="فقط پنجره‌های بی‌شکاف: «۶۰ کندل بعد» واقعاً ۶۰ دقیقه باشد")
     p_studio.add_argument("--tsfm-regime", dest="tsfm_regime", action="store_true",
                           help="جدول رژیم نوسان: در کندل‌های پرنوسان آیا جهت مدل سود می‌دهد؟")
     p_studio.add_argument("--tsfm-selftest", dest="tsfm_selftest", action="store_true",
@@ -626,6 +628,37 @@ def _band_auc(tbl: dict, cands: Any, horizon: int, move_bp: float = 8.0) -> dict
     return {"auc": round(auc, 3), "base_pct": round(100.0 * pos / n, 1), "n": n}
 
 
+def _gap_profile(cands: Any) -> dict:
+    """چقدر داده پیوسته است؟ اگر «۶۰ کندل بعد» در واقع چند روز بعد باشد، هر عددی
+    که از آن در بیاید بی‌معنی است."""
+    steps = [b.t - a.t for a, b in zip(cands, cands[1:])]
+    if not steps:
+        return {"n": 0}
+    steps_sorted = sorted(steps)
+    med = steps_sorted[len(steps_sorted) // 2]
+    good = sum(1 for s in steps if s == 60)
+    return {"n": len(steps), "median_s": med, "pct_60": round(100.0 * good / len(steps), 1),
+            "max_s": max(steps)}
+
+
+def _contiguous(cands: Any, ctx: int, horizon: int) -> set[int]:
+    """اندیس‌هایی که هم پنجرهٔ گذشته و هم افق آینده‌شان بدون شکاف است."""
+    n = len(cands)
+    ok = set()
+    step = [b.t - a.t for a, b in zip(cands, cands[1:])]      # step[i] = t[i+1]-t[i]
+    run = 0                                                    # چند گام ۶۰ ثانیه‌ای پشت‌سرهم
+    back_ok = [False] * n
+    for i in range(n):
+        back_ok[i] = run >= ctx - 1
+        run = run + 1 if (i < n - 1 and step[i] == 60) else 0
+    for i in range(ctx - 1, n - horizon):
+        if not back_ok[i]:
+            continue
+        if all(step[i + k] == 60 for k in range(horizon)):
+            ok.add(i)
+    return ok
+
+
 def _hac_stats(tbl: dict, cands: Any, horizon: int, cost_bp: float) -> dict:
     """همهٔ تصمیم‌ها را نگه می‌دارد ولی هم‌بستگی سریالی را در خطای معیار حساب می‌کند
     (Newey–West). دورانداختن ۹۸٪ نمونه (روش بدون هم‌پوشانی) قدرت آزمون را می‌کُشد."""
@@ -710,6 +743,9 @@ def _bench_tsfm_zoo(cands: Any, args: Any) -> int:
                         if x.strip()]
         except ValueError:
             horizons = [1, 2, 3]
+        prof = _gap_profile(cands)
+        print(f"  پیوستگی داده: {prof.get('pct_60')}% فاصله‌ها ۶۰ ثانیه · "
+              f"میانه {prof.get('median_s')}s · بزرگ‌ترین {prof.get('max_s')}s")
         print("  | مدل | افق | نمونه | دقت جهت‌دار | لازم برای سربه‌سر | فاصله | "
               "خالص bp/معامله · t (HAC) | بدون هم‌پوشانی | خنثی | ثانیه |")
         print("  | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
@@ -756,11 +792,19 @@ def _bench_tsfm_zoo(cands: Any, args: Any) -> int:
             ctx = getattr(args, "tsfm_ctx", None) or sp["context"]
             for h in horizons:
                 t0 = time.time()
+                allow = None
+                if getattr(args, "tsfm_contiguous", False):
+                    allow = _contiguous(cands, ctx, h)
+                    if not allow:
+                        print(f"  | {kind} | {h} | — | پنجرهٔ پیوستهٔ {ctx}+{h} کندلی نیست "
+                              f"(داده شکاف دارد) | — | — | — | — |")
+                        continue
                 try:
                     tbl = tsfm_table(cands, h, forecaster, ctx=ctx,
                                      stride=max(1, getattr(args, "tsfm_stride", 1)),
                                      margin=getattr(args, "tsfm_margin", 0.55),
-                                     batch=int(sp.get("batch", 16)), source=kind)
+                                     batch=int(sp.get("batch", 16)), source=kind,
+                                     allow=allow)
                 except Exception as exc:              # noqa: BLE001
                     # یک مدل خراب نباید کل جدول را بترکاند؛ فقط ردیف خودش را می‌بندد.
                     print(f"  | {kind} | {h} | — | {type(exc).__name__}: "
@@ -962,6 +1006,17 @@ def cmd_studio(cfg: Any, args: Any) -> int:
                 print(f"    سربرگ: {info['head'][:72]}")
             return 1
         print(f"  داده: {_hist_summary(cands)} · از {args.history}")
+        from .history import LAST_HCC
+
+        if LAST_HCC:
+            print(f"  فایل {LAST_HCC['file']}: {LAST_HCC['bytes']:,} بایت · رکورد "
+                  f"{LAST_HCC['record']} · آفست {LAST_HCC['time_off']} · گام "
+                  f"{LAST_HCC['step_s']}s · از {LAST_HCC['parsed']:,} رکورد "
+                  f"{LAST_HCC['kept']:,} بار ماند (فایل جا برای "
+                  f"{LAST_HCC['possible']:,} رکورد دارد)")
+            if LAST_HCC["kept"] < 0.5 * max(1, LAST_HCC["possible"]):
+                print("  ! کمتر از نصف فایل بار شد — چیدمان مشکوک است "
+                      "(--history-inspect را هم ببین)")
         if len(cands) < 500:
             print("  کندل کافی نیست (حداقل ۵۰۰ لازم است).")
             return 1

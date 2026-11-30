@@ -146,6 +146,9 @@ def read_csv(path: Path) -> list[Candle]:
     return candles
 
 
+LAST_HCC: dict = {}          # آخرین فایل تاریخ: چیدمان و اینکه چند رکوردش بار شد
+
+
 # چیدمان‌های ممکن فایل تاریخ MT5 — خودِ فایل انتخاب می‌کند
 _HCC_SIZES = (60, 56, 52, 48, 44, 40, 64)
 _HCC_PRICE_SLOTS = (8, 12, 16, 24)          # جای double چهار قیمت نسبت به شروع رکورد
@@ -259,8 +262,13 @@ def read_hcc(path: Path) -> list[Candle]:
     raw = path.read_bytes()
     if len(raw) < 500 * 40:
         return []
-    for size, off, step, _hits, _ratio in _layouts(raw):
-        rows = _keep_step(_records(raw, size, off), step)
+    for size, off, step, hits, ratio in _layouts(raw):
+        parsed = _records(raw, size, off)
+        rows = _keep_step(parsed, step)
+        LAST_HCC.update(file=path.name, bytes=len(raw), record=size, time_off=off,
+                        step_s=step, hits=hits, ratio=round(ratio, 3),
+                        parsed=len(parsed), kept=len(rows),
+                        possible=len(raw) // size)
         if len(rows) < 500:
             continue
         return [Candle(t=t, open=o, high=h_, low=l_, close=c, ticks=0, volume=0.0,
