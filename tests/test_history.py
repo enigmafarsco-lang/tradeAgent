@@ -97,3 +97,12 @@ def test_hcc_garbage_is_rejected(tmp_path: Path) -> None:
     f = tmp_path / "junk.hcc"
     f.write_bytes(b"\x00" * 200_000)
     assert read_hcc(f) == []
+
+
+def test_windows_to_linux_paths() -> None:
+    from tradeagent.history import windows_to_linux
+
+    assert str(windows_to_linux(r"C:\Users\joshua\AppData\Roaming\MetaQuotes\Terminal\X", "~/Wine")) \
+        == str(Path.home() / "Wine/drive_c/Users/joshua/AppData/Roaming/MetaQuotes/Terminal/X")
+    assert str(windows_to_linux(r"Z:\home\joshua\mt5", "~/Wine")) == "/home/joshua/mt5"
+    assert windows_to_linux("", "~/Wine") is None

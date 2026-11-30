@@ -248,3 +248,19 @@ def summary(candles: Sequence[Candle]) -> str:
     days = max(1.0, (candles[-1].t - candles[0].t) / 86400)
     return (f"{len(candles):,} کندل M1 · {a:%Y-%m-%d} → {b:%Y-%m-%d} "
             f"({days:.0f} روز · {len(candles) / days:.0f} کندل/روز)")
+
+
+def windows_to_linux(win_path: str, prefix: str | Path) -> Path | None:
+    """`C:\\Users\\...` (مسیر ویندوزی MT5) → مسیر لینوکسی داخل پیشوند Wine."""
+    if not win_path:
+        return None
+    p = win_path.replace("\\", "/").strip()
+    drive, _, rest = p.partition(":/")
+    if not rest:
+        return None
+    drive = drive.rstrip(":")
+    if drive.upper() == "Z":
+        return Path("/" + rest)
+    if len(drive) == 1:
+        return Path(prefix).expanduser() / f"drive_{drive.lower()}" / rest
+    return None

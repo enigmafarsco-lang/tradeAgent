@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import time
 from pathlib import Path
@@ -138,6 +139,8 @@ def build_parser() -> argparse.ArgumentParser:
                           help="هر چند کندل یک‌بار از مدل بپرس (۲ = سریع‌تر ولی درشت‌تر)")
     p_studio.add_argument("--tsfm-device", dest="tsfm_device", default=None,
                           help="cpu یا cuda (پیش‌فرض: خودکار — اگر کارت هست، cuda)")
+    p_studio.add_argument("--history-where", dest="history_where", action="store_true",
+                          help="پوشهٔ دادهٔ MT5 را از پل بپرس و تاریخ‌های موجود را نشان بده")
     p_studio.add_argument("--history", default=None,
                           help="CSV بارهای M1 (یا پوشه‌اش) از بروکر — دو سال تاریخ الپاری "
                                "به‌جای دو روز لاگ تیک")
@@ -410,6 +413,102 @@ def cmd_lab_all(cfg: Any, args: Any) -> int:
         encoding="utf-8",
     )
     print(f"  فهرست: {index}")
+    return 0
+
+
+def cmd_history_where(cfg: Any, args: Any) -> int:
+    """پوشهٔ دادهٔ MT5 را از خود ترمینال می‌پرسد (trade-mcp: mt5_status → terminal_info)
+    و می‌گوید چه تاریخی روی دیسک هست. مسیر ویندوزی را با پیشوند Wine ترجمه می‌کند."""
+    import os
+
+    from .history import windows_to_linux
+    from .mcp_client import _as_text, mcp_from_config
+
+    prefix = os.environ.get("MT5_WINEPREFIX") or str(Path.home() / "Wine")
+    client = mcp_from_config(cfg)
+    if not client.command:
+        print("  پل MCP تنظیم نشده (mcp.server_cmd). با ``trade-mcp serve`` یا configs/local.toml.")
+        return 1
+    try:
+        client.start()
+        raw = client.call_tool("mt5_status", {})
+    except Exception as exc:                     # noqa: BLE001
+        print(f"  پل پاسخ نداد: {exc}")
+        client.close()
+        return 1
+    text = _as_text(raw) if isinstance(raw, dict) else str(raw)
+
+    def dig(obj: Any, key: str, depth: int = 0) -> Any:
+        """هر جا در درخت پاسخ باشد (پاسخ‌ها گاهی رشتهٔ JSON تودرتو هستند)."""
+        if depth > 5:
+            return None
+        if isinstance(obj, str):
+            try:
+                return dig(json.loads(obj), key, depth + 1) if obj.strip()[:1] in "{[" else None
+            except json.JSONDecodeError:
+                return None
+        if isinstance(obj, dict):
+            if key in obj and obj[key] not in (None, "", {}):
+                return obj[key]
+            for v in obj.values():
+                got = dig(v, key, depth + 1)
+                if got not in (None, "", {}):
+                    return got
+        if isinstance(obj, list):
+            for v in obj:
+                got = dig(v, key, depth + 1)
+                if got not in (None, "", {}):
+                    return got
+        return None
+
+    try:
+        data = json.loads(text) if text.strip().startswith("{") else {}
+    except json.JSONDecodeError:
+        data = {}
+    if not data:
+        try:
+            data = json.loads(text.split("\n", 1)[-1]) if "{" in text else {}
+        except json.JSONDecodeError:
+            data = {}
+    company = dig(data, "company") or dig(raw, "company") or "?"
+    build = dig(data, "build") or dig(raw, "build") or "?"
+    print(f"  ترمینال: {company} · build {build}")
+    win = str(dig(data, "data_path") or dig(raw, "data_path") or "")
+    if not win:
+        m = re.search(r'"data_path"\s*:\s*"([^"]+)"', text)
+        win = m.group(1) if m else ""
+    if not win:
+        print("  data_path از پل نیامد (EA قدیمی؟). مسیر را دستی: --history <csv>")
+        client.close()
+        return 1
+    print(f"  DATA_PATH={win}")
+    local = windows_to_linux(win, prefix)
+    print(f"  روی لینوکس: {local}")
+    if not local or not local.exists():
+        print("  این پوشه روی این پیشوند نیست. MT5_WINEPREFIX را درست بده.")
+        client.close()
+        return 1
+    bases = local / "bases"
+    if not bases.is_dir():
+        print("  پوشهٔ bases نیست → ترمینال هیچ تاریخی دانلود نکرده.")
+        client.close()
+        return 0
+    files = 0
+    for srv in sorted(bases.glob("*")):
+        hist = srv / "history"
+        if not hist.is_dir():
+            continue
+        for sym in sorted(hist.glob("*")):
+            hccs = sorted(sym.glob("*.hcc"))
+            if not hccs:
+                continue
+            size = sum(f.stat().st_size for f in hccs) / 1e6
+            files += len(hccs)
+            names = ", ".join(f.name for f in hccs[:6])
+            print(f"  · {srv.name}/{sym.name}: {len(hccs)} فایل · {size:.1f}MB · {names}")
+    if not files:
+        print("  هیچ .hcc نیست → ترمینال تاریخ کندلی ذخیره نکرده (چارت را عقب ببر).")
+    client.close()
     return 0
 
 
@@ -781,6 +880,8 @@ def cmd_studio(cfg: Any, args: Any) -> int:
         return 0
 
     print(f"═══ استودیو: {symbol} · گام {args.step_min} دقیقه · افق {args.horizon} کندل ═══")
+    if getattr(args, "history_where", False):
+        return cmd_history_where(cfg, args)
     if getattr(args, "history", None) and getattr(args, "bench", False):
         # بارهای M1 از فایل بروکر؛ نیازی به لاگ تیک نیست
         from .history import load_bars, summary as _hist_summary

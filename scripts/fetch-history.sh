@@ -37,6 +37,18 @@ for root in "$HOME/Downloads" "$HOME/trade-mcp" "$HOME/Desktop" "$HOME/Documents
             -o -iname '*bars*' -o -iname '*history*' \) 2>/dev/null | head -n 40)
 done
 
+# ۰) پوشهٔ دادهٔ MT5 را از خود پل بپرس (trade-mcp: mt5_status → terminal_info.data_path)
+data_path=""
+if out="$("$HERE/scripts/studio.sh" --history-where 2>/dev/null)"; then
+  data_path="$(printf '%s\n' "$out" | sed -n 's/^  روی لینوکس: //p' | head -n 1)"
+  printf '%s\n' "$out" | grep -E '^  (ترمینال|داده|·|هیچ)' | sed 's/^/  /' || true
+fi
+if [[ -n "$data_path" && -d "$data_path" ]]; then
+  while IFS= read -r f; do
+    [[ -n "$f" ]] && cands+=("$f")
+  done < <(find "$data_path/bases" -maxdepth 6 -type f -iname '*.hcc' 2>/dev/null | grep -i xau | head -n 40)
+fi
+
 # ۱.۵) تاریخ خود ترمینال: bases/<server>/history/<symbol>/*.hcc — بدون هیچ کلیک
 while IFS= read -r f; do
   [[ -n "$f" ]] && cands+=("$f")
