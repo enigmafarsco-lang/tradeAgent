@@ -102,16 +102,61 @@ try_compile() {   # $1 = توضیح، بقیه = سوییچ‌ها
   return 1
 }
 
-if try_compile "portable" /portable \
-   || try_compile "بدون سوییچ اضافه" \
-   || try_compile "portable + inc" /portable "/inc:Z:${mq5%/*}" \
-   || try_compile "portable + data" /portable "/data:Z:${PREFIX//\//\\}/drive_c/Program Files/MetaTrader 5"; then
+# مسیر با فاصله (Program Files) خودش مشکل‌ساز است؛ در /tmp (مسیر بی‌فاصله)
+# کامپایل می‌کنیم و ex5 را برمی‌گردانیم.
+mql5_dir="$(dirname "$(dirname "$mq5")")"          # ...\MQL5
+build="/tmp/mt5build"
+mkdir -p "$build"
+cp -f "$mq5" "$build/"
+bwin="Z:${build//\//\\}\\$(basename "$mq5")"
+incwin="Z:${mql5_dir//\//\\}"
+
+try_build() {   # $1=توضیح، بقیه=سوییچ
+  local label="$1"; shift
+  rm -f "$build/$(basename "${mq5%.mq5}").ex5"
+  printf '  تلاش: %s\n' "$label"
+  "${runners[@]}" wine "$editor" "$@" "/inc:$incwin" "/compile:$bwin" \
+      "/log:Z:${build//\//\\}\\compile.log" >/tmp/metahist.out 2>&1 || true
+  local made="$build/$(basename "${mq5%.mq5}").ex5"
+  if [ -f "$made" ]; then
+    cp -f "$made" "$ex5"
+    ok "کامپایل شد ($label) — MT5 خودش EA را دوباره لود می‌کند"
+    return 0
+  fi
+  [ -f "$build/compile.log" ] && sed -n '1,5p' "$build/compile.log" | sed 's/^/    /'
+  return 1
+}
+
+# اول ببینیم MetaEditor از خط فرمان اصلاً جواب می‌دهد
+banner="$("${runners[@]}" wine "$editor" /? 2>&1 | grep -iv 'fixme\|err:' | head -n 2 | tr '\n' ' ')"
+[ -n "$banner" ] && say "  MetaEditor: $banner"
+
+# ترکیب با کوتیشن داخلی: بعضی نسخه‌های wine آرگومان‌های دارای فاصله را نمی‌بندند
+try_quoted() {
+  local label="$1"
+  rm -f "$build/$(basename "${mq5%.mq5}").ex5"
+  printf '  تلاش: %s\n' "$label"
+  "${runners[@]}" wine "$editor" "/portable" "/compile:\"$bwin\"" \
+      "/inc:\"$incwin\"" >/tmp/metahist.out 2>&1 || true
+  local made="$build/$(basename "${mq5%.mq5}").ex5"
+  if [ -f "$made" ]; then
+    cp -f "$made" "$ex5"
+    ok "کامپایل شد ($label)"
+    return 0
+  fi
+  return 1
+}
+
+if try_quoted "کوتیشن داخلی" || try_build "tmp بی‌فاصله + portable" /portable \
+   || try_build "tmp بی‌فاصله" \
+   || try_compile "portable" /portable \
+   || try_compile "بدون سوییچ" ; then
   :
 else
-  bad "کامپایل با MetaEditor از خط فرمان نشد. دلایل رایج:"
-  say "  · MetaEditor64.exe نسخهٔ ۶۴ بیتی است و wine شما wine64 می‌خواهد"
-  say "  · فایل قفل است چون MT5 باز است → یک بار MT5 را ببند و دوباره"
-  tail -n 6 /tmp/metahist.out | sed 's/^/    /'
+  bad "کامپایل با MetaEditor از خط فرمان نشد."
+  say "  · اگر MT5 باز است، یک بار ببند و دوباره (فایل ممکن است قفل باشد)"
+  tail -n 4 /tmp/metahist.out | sed 's/^/    /'
+  [ -f "$build/compile.log" ] && { say "  لاگ کامپایلر:"; tail -n 8 "$build/compile.log" | sed 's/^/    /'; }
   exit 1
 fi
 
