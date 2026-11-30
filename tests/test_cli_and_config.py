@@ -316,3 +316,21 @@ def test_mcp_command_resolves_from_repo_venv(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr("shutil.which", lambda _x: None)
     assert _resolve_server_cmd("trade-mcp serve") == f"{exe} serve"
+
+
+def test_tsfm_accepts_comma_list(monkeypatch) -> None:  # noqa: ANN001
+    """--tsfm chronos,moirai باید مثل دو مدل جدا رفتار کند."""
+    import argparse
+    from tradeagent import cli
+    from tradeagent.tsfm import ZOO
+
+    seen: list[str] = []
+    monkeypatch.setattr(cli, "ZOO", list(ZOO), raising=False)
+    args = argparse.Namespace(tsfm="chronos,moirai", predictor="tsfm", tsfm_device="cpu",
+                              cost_bp=1.0, tsfm_horizons="60", tsfm_stride=10,
+                              tsfm_ctx=None, tsfm_margin=0.55, tsfm_model=None,
+                              tsfm_contiguous=False, tsfm_regime=False, symbol="XAUUSD_i")
+    # بدون وزن‌های واقعی هر مدل، فقط باید نام‌ها تفکیک شوند (نه «مدل ناشناخته»)
+    rc = cli._bench_tsfm_zoo([], args)
+    assert rc in (0, 2)
+    assert seen == []

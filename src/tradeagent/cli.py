@@ -796,7 +796,14 @@ def _bench_tsfm_zoo(cands: Any, args: Any) -> int:
 
         info = torch_info()
         requested = getattr(args, "tsfm", None) or "chronos"
-        kinds = list(ZOO) if requested == "all" else [requested]
+        if requested == "all":
+            kinds = list(ZOO)
+        else:                                   # فهرست ویرگولی هم قبول است
+            kinds = [k.strip() for k in str(requested).split(",") if k.strip()]
+            unknown = [k for k in kinds if k not in ZOO]
+            if unknown:
+                print(f"  مدل ناشناخته: {', '.join(unknown)} — یکی از: {', '.join(ZOO)}")
+                return 2
         if not info.get("ok"):
             print(f"  مدل بنیادی: {info.get('why')} → ./scripts/install-tsfm.sh")
             return 0
