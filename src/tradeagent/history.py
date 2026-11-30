@@ -146,6 +146,69 @@ def read_csv(path: Path) -> list[Candle]:
     return candles
 
 
+_HCC_LAYOUTS = (
+    ("<qddddqiq", 60),      # time, O,H,L,C, tick_volume, spread, real_volume
+    ("<qddddq", 52),        # بدون real_volume
+)
+
+
+def _plausible(times: list[int], closes: list[float]) -> bool:
+    if len(times) < 500:
+        return False
+    if any(b <= a for a, b in zip(times, times[1:])):
+        return False
+    if not all(50.0 < c < 1e6 for c in closes[:: max(1, len(closes) // 500)]):
+        return False
+    if not (946684800 <= times[0] <= 4102444800):          # ۲۰۰۰ تا ۲۱۰۰
+        return False
+    steps = sorted({b - a for a, b in zip(times[:2000], times[1:2001])})
+    return bool(steps) and steps[0] <= 60 <= steps[-1]
+
+
+def read_hcc(path: Path) -> list[Candle]:
+    """فایل تاریخ خود MT5 (`.hcc` داخل `bases/<server>/history/<symbol>/`).
+    قالب مستند نیست؛ چند چیدمان و آفست را امتحان می‌کنیم و فقط آنچه
+    «زمان صعودی + قیمت معقول» می‌دهد قبول می‌شود."""
+    import struct
+
+    raw = path.read_bytes()
+    if len(raw) < 60 * 500:
+        return []
+    best: list[Candle] = []
+    for fmt, size in _HCC_LAYOUTS:
+        n = len(raw) // size
+        if n < 500:
+            continue
+        for off in (0, 4, 8, 12, 16, 24, 32, 48, 64):
+            if off >= len(raw):
+                continue
+            times: list[int] = []
+            closes: list[float] = []
+            rows: list[tuple[int, float, float, float, float, int]] = []
+            pos = off
+            while pos + size <= len(raw):
+                try:
+                    vals = struct.unpack_from(fmt, raw, pos)
+                except struct.error:
+                    break
+                t = vals[0]
+                o, h, l, c = vals[1], vals[2], vals[3], vals[4]
+                vol = vals[5]
+                if not (946684800 <= t <= 4102444800) or min(o, h, l, c) <= 0:
+                    times = []
+                    break
+                times.append(t)
+                closes.append(c)
+                rows.append((t, o, h, l, c, int(vol))) 
+                pos += size
+            if _plausible(times, closes) and len(rows) > len(best):
+                best = [Candle(t=t, open=o, high=h, low=l, close=c, ticks=max(0, v),
+                               volume=float(max(0, v)), big_ticks=0, flips=0, span_sec=60,
+                               up_vol=0.0, down_vol=0.0, vwap_dist_bp=0.0)
+                        for t, o, h, l, c, v in rows]
+    return best
+
+
 def discover(path: str | Path) -> list[Path]:
     p = Path(path).expanduser()
     if p.is_file():
@@ -153,7 +216,7 @@ def discover(path: str | Path) -> list[Path]:
     if not p.is_dir():
         return []
     out: list[Path] = []
-    for pat in ("*.csv", "*.CSV", "*.txt", "*.tsv", "*.hst"):
+    for pat in ("*.csv", "*.CSV", "*.txt", "*.tsv", "*.hcc"):
         out.extend(sorted(p.rglob(pat)))
     return out
 
@@ -166,10 +229,11 @@ def load_bars(path: str | Path) -> list[Candle]:
     by_time: dict[int, Candle] = {}
     for f in files:
         try:
-            for c in read_csv(f):
-                by_time[c.t] = c
+            bars = read_hcc(f) if f.suffix.lower() == ".hcc" else read_csv(f)
         except OSError:
             continue
+        for c in bars:
+            by_time[c.t] = c
     candles = [by_time[t] for t in sorted(by_time)]
     if not candles:
         raise ValueError(f"فایل‌ها خوانده شد ولی باری درست نداشتند: {[f.name for f in files[:3]]}")

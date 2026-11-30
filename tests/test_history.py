@@ -64,3 +64,36 @@ def test_folder_merge_sorts_and_dedupes(tmp_path: Path) -> None:
 def test_empty_folder_raises(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         load_bars(tmp_path)
+
+
+def test_hcc_terminal_history(tmp_path: Path) -> None:
+    """تاریخ خود ترمینال MT5 (`bases/<server>/history/<symbol>/*.hcc`)."""
+    import datetime as dt
+    import random
+    import struct
+
+    from tradeagent.history import read_hcc
+
+    rnd = random.Random(2)
+    px = 2000.0
+    start = int(dt.datetime(2024, 1, 2, tzinfo=dt.timezone.utc).timestamp())
+    blob = b"HC\x01\x00"
+    for i in range(1200):
+        o = px
+        px *= 1 + rnd.gauss(0, 1e-4)
+        blob += struct.pack("<qddddqiq", start + i * 60, o, max(o, px), min(o, px), px,
+                            rnd.randint(1, 99), 0, 0)
+    f = tmp_path / "2024.hcc"
+    f.write_bytes(blob)
+    cs = read_hcc(f)
+    assert len(cs) == 1200
+    assert cs[1].t - cs[0].t == 60
+    assert 1900 < cs[-1].close < 2300
+
+
+def test_hcc_garbage_is_rejected(tmp_path: Path) -> None:
+    from tradeagent.history import read_hcc
+
+    f = tmp_path / "junk.hcc"
+    f.write_bytes(b"\x00" * 200_000)
+    assert read_hcc(f) == []

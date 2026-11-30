@@ -10,32 +10,37 @@ export WINEARCH=win64
 
 say() { printf '  %s\n' "$*"; }
 
-summarize() {  # $1 = مسیر فایل یا پوشه
-  "$HERE/.venv/bin/python" - "$1" <<'PY'
+count_bars() {  # $1 = مسیر → می‌نویسد: تعداد کندل‌ها | خلاصه. صفر = بار درست ندارد
+  "$HERE/.venv/bin/python" - "$1" <<'PY' 2>/dev/null || echo "0"
 import sys
 sys.path.insert(0, "src")
-from tradeagent.history import load_bars, summary, discover
-p = sys.argv[1]
-files = discover(p)
+from tradeagent.history import load_bars, summary
 try:
-    cs = load_bars(p)
-except Exception as exc:                 # noqa: BLE001
-    print(f"  خوانده نشد: {exc}")
-    raise SystemExit(1)
-print(f"  {len(files)} فایل · {summary(cs)}")
+    cs = load_bars(sys.argv[1])
+except Exception:                        # noqa: BLE001
+    print("0"); raise SystemExit(0)
+print(f"{len(cs)}|{summary(cs)}")
 PY
 }
 
+summarize() { local out; out="$(count_bars "$1")"; echo "  ${out#*|}"; }
+
 echo "══ تاریخ بروکر (M1) ══"
 
-# ۱) هر CSV که از قبل هست
+# ۱) هر CSV که از قبل هست — فقط نام‌هایی که واقعاً بوی طلا/بارِ قیمتی می‌دهند
 cands=()
-for root in "$HOME/Downloads" "$HOME/trade-mcp" "$HOME/Documents" "$HERE/var"; do
+for root in "$HOME/Downloads" "$HOME/trade-mcp" "$HOME/Desktop" "$HOME/Documents" "$HERE/var"; do
   [[ -d "$root" ]] || continue
   while IFS= read -r f; do cands+=("$f"); done < <(
     find "$root" -maxdepth 6 -type f \( -iname '*.csv' -o -iname '*.tsv' \) \
-         \( -iname '*xau*' -o -iname '*gold*' -o -iname '*XAUUSD*' \) 2>/dev/null | head -n 20)
+         \( -iname '*xau*' -o -iname '*xauusd*' -o -iname '*gold*m1*' -o -iname '*m1*gold*' \
+            -o -iname '*bars*' -o -iname '*history*' \) 2>/dev/null | head -n 40)
 done
+
+# ۱.۵) تاریخ خود ترمینال: bases/<server>/history/<symbol>/*.hcc — بدون هیچ کلیک
+while IFS= read -r f; do
+  [[ -n "$f" ]] && cands+=("$f")
+done < <(find "$PREFIX/drive_c" -maxdepth 12 -type f -iname '*.hcc' -path '*history*' 2>/dev/null          | grep -i 'xau' | head -n 40)
 
 # ۲) پوستخروجی اسکریپت MT5 داخل Wine
 files_dir=""
@@ -47,18 +52,32 @@ while IFS= read -r d; do
   break
 done < <(find "$PREFIX/drive_c" -maxdepth 9 -type d -path '*MQL5/Files' 2>/dev/null | head -n 5)
 
-if [[ ${#cands[@]} -gt 0 ]]; then
+# فقط فایلی که واقعاً «بار» دارد (≥ ۵۰۰ کندل) قبول می‌شود؛ هر CSV با اسم gold نه
+best=""
+best_n=0
+good=()
+for f in "${cands[@]:-}"; do
+  [[ -n "$f" ]] || continue
+  out="$(count_bars "$f")"
+  n="${out%%|*}"
+  [[ "$n" =~ ^[0-9]+$ ]] || continue
+  if [[ "$n" -ge 500 ]]; then
+    good+=("$f")
+    if [[ "$n" -gt "$best_n" ]]; then best="$f"; best_n="$n"; fi
+  fi
+done
+# .hcc یعنی تاریخ خود ترمینال: پوشهٔ نماد را بده تا همهٔ سال‌ها با هم بیایند
+if [[ "$best" == *.hcc ]]; then best="$(dirname "$best")"; fi
+
+if [[ ${#good[@]} -gt 0 ]]; then
   echo "  فایل تاریخ پیدا شد:"
-  for f in "${cands[@]}"; do
+  for f in "${good[@]}"; do
     echo "  · $f"
-    summarize "$f" || true
+    summarize "$f"
   done
-  best="${cands[0]}"
   echo
   echo "  سنجش روی همین تاریخ:"
-  echo "    ./scripts/sweep-report.sh            # با HISTORY=$best"
-  echo "    یا:"
-  echo "    HISTORY=\"$best\" ./scripts/sweep-report.sh"
+  echo "    HISTORY=\"$best\" STRIDE=5 HORIZONS=15,60,120 ./scripts/sweep-report.sh"
   exit 0
 fi
 
