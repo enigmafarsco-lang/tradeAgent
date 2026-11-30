@@ -31,6 +31,17 @@ print(f"{1 if ok else 0} {0 if ok and missing_weights(sys.argv[1]) else 1}")
 PY
 }
 
+# بدون کارت، حتی شروع نکن — روی CPU چند ساعت طول می‌کشد و او برای GPU پول داده
+if [ "${ALLOW_CPU:-0}" != "1" ]; then
+  if ! ./scripts/studio.sh --gpu-check; then
+    echo ""
+    echo "⛔ کارت CUDA در دسترس نیست؛ سنجش شروع نشد."
+    echo "   بعد از رفع (بالا را بخوان) همین دستور را دوباره بزن."
+    echo "   اگر آگاهانه CPU می‌خواهی: ALLOW_CPU=1 ./scripts/bench-all-tsfm.sh"
+    exit 2
+  fi
+fi
+
 # اگر نصب قبلی پشتهٔ مشترک را شکسته باشد (numpy ۲ / scipy تازه)، اول ترمیم می‌کنیم
 ./scripts/install-tsfm.sh repair 2>&1 | grep -E "✅|✗|⚠" || true
 

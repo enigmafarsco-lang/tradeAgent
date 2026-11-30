@@ -290,7 +290,7 @@ def test_bench_can_score_the_pretrained_model(tmp_path, monkeypatch, capsys) -> 
 
     monkeypatch.setattr(tsfm, "build_forecaster", fake_build)
     monkeypatch.setattr(tsfm, "installed", lambda kind: (True, "تست"))
-    monkeypatch.setattr(tsfm, "torch_info", lambda: {"ok": True, "device": "cpu",
+    monkeypatch.setattr(tsfm, "torch_info", lambda: {"ok": True, "cuda": True, "device": "cuda",
                                                      "name": "RTX 4060 (تست)", "torch": "2.x"})
     from tradeagent.config import Config
 

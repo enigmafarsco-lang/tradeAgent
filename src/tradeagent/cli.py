@@ -117,6 +117,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_studio.add_argument("--tsfm", dest="tsfm", default=None,
                           help="کدام مدل از پیش آموزش‌دیده: chronos | chronos-base | chronos2 | "
                                "timesfm | moirai | moment | kronos | all (همهٔ نصب‌شده‌ها)")
+    p_studio.add_argument("--gpu-check", dest="gpu_check", action="store_true",
+                          help="آیا CUDA آماده است؟ اگر نه، چرا و درمانش")
     p_studio.add_argument("--tsfm-only", dest="tsfm_only", action="store_true",
                           help="با --bench: فقط مدل‌های بنیادی را بسنج (بدون آموزش راه‌رونده)")
     p_studio.add_argument("--tsfm-list", dest="tsfm_list", action="store_true",
@@ -437,6 +439,7 @@ def _nonoverlap_stats(tbl: dict, cands: Any, horizon: int, cost_bp: float) -> di
 def _bench_tsfm_zoo(cands: Any, args: Any) -> int:
     """سنجش مدل‌های بنیادی روی همان کندل‌ها — یک جدول برای هر مدل × افق."""
     from .ml import breakeven_table, score
+    from .tsfm import gpu_report
 
     # مدل‌های بنیادی از پیش آموزش‌دیده — همان سنجش، مدل دیگر
     want_tsfm = bool(getattr(args, "tsfm", None)) or args.predictor == "tsfm"
@@ -450,6 +453,10 @@ def _bench_tsfm_zoo(cands: Any, args: Any) -> int:
         if not info.get("ok"):
             print(f"  مدل بنیادی: {info.get('why')} → ./scripts/install-tsfm.sh")
             return 0
+        if not info.get("cuda") and str(getattr(args, "tsfm_device", "") or "").lower() != "cpu":
+            # روی CPU سه ساعت طول می‌کشد و او برای GPU پول داده؛ بی‌صدا نمی‌رویم
+            print(f"  {gpu_report()}")
+            return 2
         print(f"  دستگاه: {info.get('name')} ({info.get('device')}) · torch {info.get('torch')}")
         try:
             horizons = [int(x) for x in str(getattr(args, "tsfm_horizons", "1,2,3")).split(",")
@@ -545,6 +552,13 @@ def cmd_studio(cfg: Any, args: Any) -> int:
     # ولی اجرای آزمایشی روی دادهٔ بیرون مخزن حق ندارد گزارش واقعی را بازنویسی کند
     # همیشه همان‌جا که git می‌بیند (خودِ فایل‌ها gitignore شده‌اند تا ناخواسته کامیت نشوند)
     report_dir = cfg.root / "reports" / "studio"
+
+    if getattr(args, "gpu_check", False):
+        from .tsfm import torch_info
+        from .tsfm import gpu_report
+
+        print(f"  {gpu_report()}")
+        return 0 if torch_info().get("cuda") else 1
 
     if getattr(args, "tsfm_list", False):
         from .tsfm import ZOO, installed, missing_weights, torch_info
@@ -852,6 +866,9 @@ def cmd_studio(cfg: Any, args: Any) -> int:
             print(f"  نصب: {sp_serve['install']}")
             print("  یا با --predictor ml روی مدل یادگیرندهٔ خودی بمان.")
             return 1
+        if not info.get("cuda") and str(getattr(args, "tsfm_device", "") or "").lower() != "cpu":
+            print(f"  {gpu_report()}")
+            return 2
         print(f"  دستگاه: {info.get('name')} ({info.get('device')}) · torch {info.get('torch')}")
         probe = Studio(root, symbol, out_dir, chat=None, step_min=args.step_min,
                        horizon=args.horizon, extra_dirs=logs, skip_frozen=not args.no_skip_frozen)

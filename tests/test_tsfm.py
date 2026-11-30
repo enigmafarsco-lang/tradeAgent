@@ -112,6 +112,20 @@ def test_missing_weights_raise_a_persian_hint_instead_of_hub_error(tmp_path,
                                                    "NeoQuasar/Kronos-Tokenizer-base"}
 
 
+def test_no_gpu_means_no_silent_cpu(monkeypatch) -> None:
+    """اگر کارت نباشد، بار کردن مدل باید با گزارش فارسی بایستد، نه اینکه روی CPU برود."""
+    from tradeagent import tsfm
+
+    monkeypatch.setattr(tsfm, "torch_info",
+                        lambda: {"ok": True, "cuda": False, "device": "cpu", "name": "CPU",
+                                 "torch": "2.x", "cuda_build": "12.4"})
+    monkeypatch.setattr(tsfm, "_nvidia_smi_line", lambda: "پیدا نشد")
+    with pytest.raises(RuntimeError, match="CUDA_VISIBLE_DEVICES"):
+        tsfm.default_device(None)
+    assert "CPU" not in tsfm.default_device("cpu")      # فقط با اجازهٔ صریح
+    assert "کارت CUDA در دسترس نیست" in tsfm.gpu_report()
+
+
 def test_unknown_backend_defaults_are_declared() -> None:
     assert BACKENDS["chronos"]["context"] > 0
     assert "install-tsfm.sh" in BACKENDS["chronos"]["install"]

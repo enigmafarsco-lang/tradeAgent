@@ -177,15 +177,68 @@ def torch_info() -> dict[str, Any]:
     try:
         import torch  # noqa: PLC0415
     except Exception as exc:                      # noqa: BLE001
-        return {"ok": False, "why": f"torch نصب نیست ({type(exc).__name__})", "device": "cpu"}
+        return {"ok": False, "cuda": False, "why": f"torch نصب نیست ({type(exc).__name__})",
+                "device": "cpu"}
     try:
         cuda = bool(torch.cuda.is_available())
         name = torch.cuda.get_device_name(0) if cuda else "CPU"
         return {"ok": True, "cuda": cuda, "device": "cuda" if cuda else "cpu",
-                "name": name, "torch": torch.__version__}
+                "name": name, "torch": torch.__version__,
+                "cuda_build": getattr(torch.version, "cuda", None)}
     except Exception as exc:                      # noqa: BLE001
         return {"ok": True, "cuda": False, "device": "cpu", "name": f"CPU ({exc})",
                 "torch": getattr(torch, "__version__", "?")}
+
+
+def _nvidia_smi_line() -> str:
+    import subprocess                               # noqa: PLC0415
+
+    for cmd in (["nvidia-smi", "--query-gpu=name,driver_version", "--format=csv,noheader"],
+                ["nvidia-smi"]):
+        try:
+            out = subprocess.run(cmd, capture_output=True, text=True, timeout=8)
+        except Exception:                           # noqa: BLE001
+            continue
+        line = (out.stdout or "").strip().splitlines()
+        if out.returncode == 0 and line:
+            return line[0][:90]
+        if (out.stderr or "").strip():
+            return (out.stderr.strip().splitlines()[0])[:90]
+    return "پیدا نشد"
+
+
+def gpu_report() -> str:
+    """ چرا CUDA نیست — با علت‌های رایج و درمانشان."""
+    info = torch_info()
+    if info.get("cuda"):
+        return (f"CUDA آماده · {info.get('name')} · torch {info.get('torch')} "
+                f"(cuda {info.get('cuda_build')})")
+    import os                                        # noqa: PLC0415
+    env = os.environ.get("CUDA_VISIBLE_DEVICES")
+    env_s = "<تنظیم نشده>" if env is None else (f"«{env}»" if env else "«خالی» ← همین باعث می‌شود")
+    return "\n".join([
+        "کارت CUDA در دسترس نیست (torch.cuda.is_available() = False).",
+        f"  CUDA_VISIBLE_DEVICES = {env_s}",
+        f"  nvidia-smi: {_nvidia_smi_line()}",
+        f"  torch {info.get('torch')} · build cuda {info.get('cuda_build')}",
+        "علت‌های رایج و درمان:",
+        "  ۱) درایور بعد از sleep/آپدیت لود نشده → sudo modprobe nvidia (یا یک ری‌استارت)",
+        "  ۲) CUDA_VISIBLE_DEVICES خالی است   → unset CUDA_VISIBLE_DEVICES",
+        "  ۳) کارت را پروسهٔ دیگری قفل کرده   → nvidia-smi، آن پروسه را ببند",
+        "  اگر آگاهانه می‌خواهی روی CPU بسنجی: --tsfm-device cpu",
+    ])
+
+
+def default_device(device: str | None = None) -> str:
+    """پیش‌فرض همیشه کارت است. اگر کارت نباشد، با صدای بلند می‌ایستیم — نه CPU بی‌صدا."""
+    info = torch_info()
+    if device:
+        if str(device).startswith("cuda") and not info.get("cuda"):
+            raise RuntimeError(gpu_report())
+        return str(device)
+    if info.get("cuda"):
+        return "cuda"
+    raise RuntimeError(gpu_report())
 
 
 def installed(kind: str) -> tuple[bool, str]:
@@ -501,7 +554,7 @@ def build_forecaster(kind: str = "chronos", model: str | None = None,
             raise RuntimeError(f"مخزن Kronos نیست در {root} — `{sp['install']}`")
     _require_weights(kind)
     loader = _LOADERS[sp["family"]]
-    return loader(sp, model, device)
+    return loader(sp, model, default_device(device))
 
 
 def tsfm_table(
