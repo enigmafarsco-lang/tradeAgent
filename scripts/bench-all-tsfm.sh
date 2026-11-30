@@ -35,10 +35,16 @@ PY
 if [ "${ALLOW_CPU:-0}" != "1" ]; then
   if ! ./scripts/studio.sh --gpu-check; then
     echo ""
+    echo "── کارت لود نیست؛ یک بار خودکار ترمیمش می‌کنم (رمز sudo لازم است) ──"
+    ./scripts/gpu-recover.sh || true
+    if ./scripts/studio.sh --gpu-check; then
+      echo "✅ کارت برگشت."
+    else
     echo "⛔ کارت CUDA در دسترس نیست؛ سنجش شروع نشد."
     echo "   بعد از رفع (بالا را بخوان) همین دستور را دوباره بزن."
     echo "   اگر آگاهانه CPU می‌خواهی: ALLOW_CPU=1 ./scripts/bench-all-tsfm.sh"
     exit 2
+    fi
   fi
 fi
 

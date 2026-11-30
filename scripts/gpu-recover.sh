@@ -40,6 +40,10 @@ sudo bash -s <<'EOS'
 set -u
 echo "  ۱) modprobe nvidia"
 modprobe nvidia 2>&1 | tail -2
+# ماندگار: ماژول بعد از هر ری‌استارت/آپدیت کرنل خودش لود شود (تا دیگر تکرار نشود)
+if lsmod 2>/dev/null | grep -q '^nvidia ' ; then
+  echo "nvidia" > /etc/modules-load.d/nvidia.conf && echo "     ثبت شد: /etc/modules-load.d/nvidia.conf"
+fi
 nvidia-smi --query-gpu=name,driver_version --format=csv,noheader 2>/dev/null && exit 0
 
 echo "  ۲) آیا ماژول برای همین کرنل ساخته شده؟"

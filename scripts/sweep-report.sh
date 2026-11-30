@@ -24,8 +24,12 @@ LOG="$(mktemp)"
 printf '\033[1;35m══ کارت ══\033[0m\n'
 if [ "${SKIP_GPU_CHECK:-0}" != "1" ]; then
   if ! ./scripts/studio.sh --gpu-check; then
-    printf '\033[1;31m⛔ کارت آماده نیست؛ سنجش شروع نشد. اول ./scripts/gpu-recover.sh\033[0m\n'
-    exit 2
+    printf '\033[1;33m── کارت لود نیست؛ یک بار خودکار ترمیمش می‌کنم (رمز sudo لازم است) ──\033[0m\n'
+    ./scripts/gpu-recover.sh || true
+    if ! ./scripts/studio.sh --gpu-check; then
+      printf '\033[1;31m⛔ کارت برنگشت؛ سنجش شروع نشد.\033[0m\n'
+      exit 2
+    fi
   fi
 fi
 
