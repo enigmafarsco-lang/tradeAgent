@@ -57,6 +57,62 @@ if srv:
         print("  سرور: سقف از قبل بالاست")
 PY
 
+step "۲.۵) تزریق «دامپ تاریخ» در کانکتور (چون پل ممکن است مشغول باشد)"
+python3 - "$PREFIX" <<'PY'
+import re, sys
+from pathlib import Path
+prefix = Path(sys.argv[1]).expanduser()
+mq5s = list(prefix.glob("drive_c/**/MQL5/Experts/TradeMCPConnector.mq5"))
+if not mq5s:
+    print("  ! کانکتور پیدا نشد"); raise SystemExit(0)
+f = mq5s[0]
+text = f.read_text(encoding="utf-8", errors="replace")
+if "TRADEAGENT_HISTORY_DUMP" in text:
+    print("  از قبل تزریق شده"); raise SystemExit(0)
+dump = r"""
+//+------------------------------------------------------------------+
+//| TRADEAGENT_HISTORY_DUMP — یک بار تاریخ M1 را می‌نویسد و MT5 را    |
+//| وادار می‌کند تاریخ را از سرور بروکر دانلود کند (بدون کلیک).        |
+//+------------------------------------------------------------------+
+void TradeAgentDumpHistory()
+{
+   MqlRates r[];
+   datetime to = TimeCurrent();
+   datetime from = to - (datetime)730 * 86400;
+   int n = CopyRates(_Symbol, PERIOD_M1, from, to, r);
+   PrintFormat("TradeAgentDumpHistory: %s M1 -> %d bars (err=%d)", _Symbol, n, GetLastError());
+   if(n <= 0) return;
+   FolderCreate("harvester");
+   FolderCreate("harvester\\history");
+   string name = StringFormat("harvester\\history\\%s_M1.csv", _Symbol);
+   int fh = FileOpen(name, FILE_WRITE|FILE_TXT|FILE_ANSI);
+   if(fh == INVALID_HANDLE) { Print("dump: file open failed ", GetLastError()); return; }
+   FileWriteString(fh, "Date,Time,Open,High,Low,Close,TickVolume\n");
+   int w = 0;
+   for(int i=0;i<n;i++)
+   {
+      FileWriteString(fh, StringFormat("%s,%s,%.3f,%.3f,%.3f,%.3f,%d\n",
+         TimeToString(r[i].time, TIME_DATE), TimeToString(r[i].time, TIME_MINUTES),
+         r[i].open, r[i].high, r[i].low, r[i].close, (int)r[i].tick_volume));
+      w++;
+   }
+   FileClose(fh);
+   PrintFormat("TradeAgentDumpHistory: wrote %d bars -> %s", w, name);
+}
+"""
+text2 = text + dump
+pat = re.compile(r"(void\s+OnTick\s*\([^)]*\)\s*\{)")
+m = pat.search(text2)
+if not m:
+    print("  ! OnTick پیدا نشد؛ تزریق انجام نشد")
+else:
+    hook = ("\n   static bool _taDumped=false;\n"
+            "   if(!_taDumped){ _taDumped=true; TradeAgentDumpHistory(); }\n")
+    text2 = text2[:m.end()] + hook + text2[m.end():]
+    f.write_text(text2, encoding="utf-8")
+    print(f"  تزریق شد در {f.name} (OnTick → TradeAgentDumpHistory)")
+PY
+
 step "۳) کامپایل کانکتور با MetaEditor"
 editor="$(find "$PREFIX/drive_c" -maxdepth 8 -type f -iname 'metaeditor64.exe' 2>/dev/null | head -n 1 || true)"
 mq5="$(find "$PREFIX/drive_c" -maxdepth 9 -type f -iname 'TradeMCPConnector.mq5' 2>/dev/null | head -n 1 || true)"
@@ -172,6 +228,23 @@ for i in $(seq 1 20); do
   fi
   [ "$i" = 20 ] && say "  پل هنوز جواب نداد؛ مستقیم می‌روم سراغ تاریخ"
 done
+
+step "۵) صبر برای فایل دامپ تاریخ از خود کانکتور"
+files_dir="$(find "$PREFIX/drive_c" -maxdepth 9 -type d -path '*MQL5/Files' 2>/dev/null | head -n 1)"
+dump_csv="${files_dir:-/nonexistent}/harvester/history/XAUUSD_i_M1.csv"
+found=0
+for i in $(seq 1 30); do
+  if [ -s "$dump_csv" ]; then found=1; break; fi
+  sleep 5
+done
+if [ "$found" = "1" ]; then
+  ok "فایل دامپ ساخته شد: $dump_csv"
+  mkdir -p var/history && cp -f "$dump_csv" var/history/XAUUSD_i_M1.csv
+  wc -l < var/history/XAUUSD_i_M1.csv | sed 's/^/    خطوط: /'
+  say "  سنجش: HISTORY=\"$REPO/var/history/XAUUSD_i_M1.csv\" CONTIGUOUS=1 ./scripts/sweep-report.sh"
+  exit 0
+fi
+say "  فایل دامپ نیامد (MT5 ممکن است باز نباشد یا کندل تازه نرسیده)؛ از راه پل امتحان می‌کنم."
 
 step "۵) درخواست تاریخ بزرگ (ترمینال از الپاری دانلود می‌کند)"
 ./scripts/studio.sh --history-pull var/history/XAUUSD_i_M1.csv --history-count "${HISTORY_COUNT:-600000}"

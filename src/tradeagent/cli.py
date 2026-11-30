@@ -139,6 +139,8 @@ def build_parser() -> argparse.ArgumentParser:
                           help="هر چند کندل یک‌بار از مدل بپرس (۲ = سریع‌تر ولی درشت‌تر)")
     p_studio.add_argument("--tsfm-device", dest="tsfm_device", default=None,
                           help="cpu یا cuda (پیش‌فرض: خودکار — اگر کارت هست، cuda)")
+    p_studio.add_argument("--history-count", dest="history_count", type=int, default=0,
+                          help="چند کندل M1 از پل بخواه (پیش‌فرض ۶۰۰٬۰۰۰)")
     p_studio.add_argument("--history-pull", dest="history_pull", default=None,
                           help="تاریخ M1 را از پل trade-mcp بکش و در این مسیر CSV کن")
     p_studio.add_argument("--history-inspect", dest="history_inspect", default=None,
