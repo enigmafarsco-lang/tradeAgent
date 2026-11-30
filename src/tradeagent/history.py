@@ -165,6 +165,26 @@ def _plausible(times: list[int], closes: list[float]) -> bool:
     return bool(steps) and steps[0] <= 60 <= steps[-1]
 
 
+def _m1_run(rows: list[tuple]) -> list[tuple]:
+    """در فایل تاریخ MT5 ممکن است چند تایم‌فریم باشد؛ بلندترین رشتهٔ یک‌دقیقه‌ای
+    (با پرش‌های آخر هفته) را جدا کن — همان چیزی که برای سنجش می‌خواهیم."""
+    if len(rows) < 2:
+        return rows
+    best: list[tuple] = []
+    cur: list[tuple] = [rows[0]]
+    for prev, row in zip(rows, rows[1:]):
+        gap = row[0] - prev[0]
+        if gap == 60 or gap > 3600:            # یک دقیقه، یا پرش تعطیلات
+            cur.append(row)
+        else:
+            if len(cur) > len(best):
+                best = cur
+            cur = [row]
+    if len(cur) > len(best):
+        best = cur
+    return best
+
+
 def read_hcc(path: Path) -> list[Candle]:
     """فایل تاریخ خود MT5 (`.hcc` داخل `bases/<server>/history/<symbol>/`).
     قالب مستند نیست؛ چند چیدمان و آفست را امتحان می‌کنیم و فقط آنچه
@@ -201,7 +221,9 @@ def read_hcc(path: Path) -> list[Candle]:
                 closes.append(c)
                 rows.append((t, o, h, l, c, int(vol))) 
                 pos += size
-            if _plausible(times, closes) and len(rows) > len(best):
+            rows = _m1_run(rows)
+            if rows and _plausible([r[0] for r in rows], [r[4] for r in rows]) \
+                    and len(rows) > len(best):
                 best = [Candle(t=t, open=o, high=h, low=l, close=c, ticks=max(0, v),
                                volume=float(max(0, v)), big_ticks=0, flips=0, span_sec=60,
                                up_vol=0.0, down_vol=0.0, vwap_dist_bp=0.0)
@@ -275,7 +297,7 @@ def scan_mt5_histories(roots: Sequence[str | Path], limit: int = 20) -> list[dic
         if not base.is_dir():
             continue
         for path in base.rglob("history"):
-            if not path.is_dir() or "/bases/" not in str(path).replace("\\", "/"):
+            if not path.is_dir() or "/bases/" not in str(path).replace("\\", "/").lower():
                 continue
             for sym in path.iterdir():
                 if not sym.is_dir():

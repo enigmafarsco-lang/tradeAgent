@@ -111,7 +111,8 @@ def test_windows_to_linux_paths() -> None:
 def test_scan_mt5_histories(tmp_path: Path) -> None:
     from tradeagent.history import scan_mt5_histories
 
-    sym = tmp_path / "terminal/AAA/bases/Alpari-MT5-Demo/history/XAUUSD_i"
+    # روی نصب واقعی کاربر پوشه «Bases» با B بزرگ است
+    sym = tmp_path / "terminal/AAA/Bases/Alpari-MT5-Demo/history/XAUUSD_i"
     sym.mkdir(parents=True)
     (sym / "2024.hcc").write_bytes(b"\x00" * 1000)
     (sym / "2025.hcc").write_bytes(b"\x00" * 1000)
@@ -119,3 +120,31 @@ def test_scan_mt5_histories(tmp_path: Path) -> None:
     assert found and found[0]["symbol"] == "XAUUSD_i"
     assert found[0]["server"] == "Alpari-MT5-Demo"
     assert len(found[0]["files"]) == 2
+
+
+def test_hcc_with_two_timeframes_keeps_m1(tmp_path: Path) -> None:
+    """در فایل تاریخ MT5 چند تایم‌فریم می‌تواند باشد؛ بلندترین رشتهٔ ۱ دقیقه‌ای باید بماند."""
+    import datetime as dt
+    import random
+    import struct
+
+    from tradeagent.history import read_hcc
+
+    rnd = random.Random(9)
+    px = 4000.0
+    t0 = int(dt.datetime(2026, 1, 5, tzinfo=dt.timezone.utc).timestamp())
+    blob = b"HC\x01\x00"
+    for i in range(1200):                      # M1
+        o = px
+        px *= 1 + rnd.gauss(0, 1e-4)
+        blob += struct.pack("<qddddqiq", t0 + i * 60, o, max(o, px), min(o, px), px, 50, 0, 0)
+    for i in range(400):                       # M5 در همان فایل
+        o = px
+        px *= 1 + rnd.gauss(0, 2e-4)
+        blob += struct.pack("<qddddqiq", t0 + 1200 * 60 + i * 300, o, max(o, px), min(o, px),
+                            px, 20, 0, 0)
+    f = tmp_path / "mixed.hcc"
+    f.write_bytes(blob)
+    cs = read_hcc(f)
+    assert len(cs) >= 1200
+    assert all(b.t - a.t == 60 for a, b in zip(cs, cs[1:]))
