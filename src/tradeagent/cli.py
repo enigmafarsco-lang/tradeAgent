@@ -559,7 +559,14 @@ def cmd_studio(cfg: Any, args: Any) -> int:
         from .tsfm import gpu_report, torch_info, try_gpu_fix
 
         if getattr(args, "gpu_fix", False) and not torch_info().get("cuda"):
-            print(f"  تلاش ترمیم: {try_gpu_fix()}")
+            # نردبان ترمیم (رمز sudo را خودش یک بار می‌پرسد، بی‌رمز گیر نمی‌کند)
+            import subprocess                            # noqa: PLC0415
+
+            script = Path(__file__).resolve().parents[2] / "scripts" / "gpu-recover.sh"
+            if script.exists():
+                subprocess.run(["bash", str(script)], check=False)
+            else:
+                print(f"  تلاش ترمیم: {try_gpu_fix()}")
         print(f"  {gpu_report()}")
         return 0 if torch_info().get("cuda") else 1
 
