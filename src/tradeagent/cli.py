@@ -560,10 +560,14 @@ def _bench_tsfm_zoo(cands: Any, args: Any) -> int:
                 hac = _hac_stats(tbl, cands, h, args.cost_bp)
                 no = _nonoverlap_stats(tbl, cands, h, args.cost_bp)
                 hac_s = f"{hac['net_bp']:+.2f}bp | {hac['t']:+.2f} ({hac['n']})"
+                # کنترل هم‌سان: روی همان کندل‌هایی که مدل تصمیم گرفته، «همیشه بالا» چه می‌کرد؟
+                same = {i: {"direction": "up"} for i, v in tbl.items() if v.get("direction")}
+                mc = _hac_stats(same, cands, h, args.cost_bp)
+                mc_s = (f"{mc['net_bp']:+.2f}bp | t {mc['t']:+.2f}" if mc["n"] else "—")
                 no_s = (f"{no['net_bp']:+.2f}bp · t {no['t']:+.2f} · {no['n']} معامله"
                         if no["n"] else "—")
                 print(f"  | {kind} | {h} | {sc['n']} | **{sc['hit_pct']}%** "
-                      f"({sc['directional']}) | {need}% | {gap_s} | {hac_s} | {no_s} | "
+                      f"({sc['directional']}) | {need}% | {gap_s} | {hac_s} | {mc_s} | {no_s} | "
                       f"{sc['flat_pct']}% | {secs} |")
                 done_any = True
             # مدل بعدی روی همان کارت جا شود، نه اینکه با OOM رد شود
