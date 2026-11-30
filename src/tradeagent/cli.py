@@ -663,6 +663,36 @@ def _naive_vol_auc(cands: Any, horizon: int, move_bp: float = 8.0,
     return _band_auc(tbl, cands, horizon, move_bp)
 
 
+def _half_stats(tbl: dict, cands: Any, horizon: int, cost_bp: float) -> dict:
+    """نیمهٔ اول و دوم نمونه جدا — لبه‌ای که فقط در یک نیمه باشد، لبه نیست."""
+    import math
+
+    pnl: list[float] = []
+    for i in sorted(tbl):
+        if not tbl[i].get("direction"):
+            continue
+        move = (cands[i + horizon].close - cands[i].close) / cands[i].close * 1e4
+        sign = 1.0 if tbl[i]["direction"] == "up" else -1.0
+        pnl.append(sign * move - cost_bp)
+    if len(pnl) < 40:
+        return {"n1": 0, "bp1": 0.0, "t1": 0.0, "n2": 0, "bp2": 0.0, "t2": 0.0}
+    mid = len(pnl) // 2
+
+    def stat(xs: list[float]) -> tuple[int, float, float]:
+        n = len(xs)
+        if n < 5:
+            return n, 0.0, 0.0
+        m = sum(xs) / n
+        var = sum((x - m) ** 2 for x in xs) / max(1, n - 1)
+        sd = math.sqrt(var)
+        t = m / (sd / math.sqrt(n)) if sd > 1e-9 else 0.0
+        return n, round(m, 2), round(max(-99.0, min(99.0, t)), 2)
+
+    n1, b1, t1 = stat(pnl[:mid])
+    n2, b2, t2 = stat(pnl[mid:])
+    return {"n1": n1, "bp1": b1, "t1": t1, "n2": n2, "bp2": b2, "t2": t2}
+
+
 def _band_auc(tbl: dict, cands: Any, horizon: int, move_bp: float = 8.0) -> dict:
     """آیا مدل می‌داند «کِی حرکت بزرگ می‌شود»؟ رتبه‌بندی با پهنای بازهٔ ۸۰٪.
     AUC ۰.۵ = نمی‌داند، بالای ۰.۶ = می‌داند. (جهت را نمی‌داند؛ این سؤال جداست.)"""
@@ -906,11 +936,12 @@ def _bench_tsfm_zoo(cands: Any, args: Any) -> int:
                 mc_s = (f"{mc['net_bp']:+.2f}bp | t {mc['t']:+.2f}" if mc["n"] else "—")
                 no_s = (f"{no['net_bp']:+.2f}bp · t {no['t']:+.2f} · {no['n']} معامله"
                         if no["n"] else "—")
-                ba = _band_auc(tbl, cands, h)
-                ba_s = (f"{ba['auc']} (پایه {ba['base_pct']}%)" if ba["auc"] is not None
-                        else "—")
+                hs = _half_stats(tbl, cands, h, args.cost_bp)
+                hs_s = (f"{hs['bp1']:+.2f}bp · t {hs['t1']:+.2f} ({hs['n1']}) | "
+                        f"{hs['bp2']:+.2f}bp · t {hs['t2']:+.2f} ({hs['n2']})"
+                        if hs["n1"] else "— | —")
                 print(f"  | {kind} | {h} | {sc['n']} | **{sc['hit_pct']}%** "
-                      f"({sc['directional']}) | {need}% | {gap_s} | {hac_s} | {mc_s} | {ba_s} | "
+                      f"({sc['directional']}) | {need}% | {gap_s} | {hac_s} | {mc_s} | {hs_s} | "
                       f"{no_s} | {secs} |")
                 if getattr(args, "tsfm_regime", False):
                     reg = _regime_rows(tbl, cands, h, args.cost_bp)
