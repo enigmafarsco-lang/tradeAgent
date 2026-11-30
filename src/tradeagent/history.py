@@ -190,7 +190,7 @@ def _layouts(raw: bytes, limit: int = 6) -> list[tuple[int, int, int, int, float
     for size in _HCC_SIZES:
         if len(raw) // size < 500:
             continue
-        for off in range(0, min(size, 16)):
+        for off in range(0, size):          # سربرگ می‌تواند هر جایی تا یک رکورد باشد
             prev = None
             hist: dict[int, int] = {}
             total = 0
@@ -268,7 +268,9 @@ def read_hcc(path: Path) -> list[Candle]:
         LAST_HCC.update(file=path.name, bytes=len(raw), record=size, time_off=off,
                         step_s=step, hits=hits, ratio=round(ratio, 3),
                         parsed=len(parsed), kept=len(rows),
-                        possible=len(raw) // size)
+                        possible=len(raw) // size,
+                        candidates=[{"record": c[0], "time_off": c[1], "step_s": c[2],
+                                     "hits": c[3]} for c in _layouts(raw, limit=3)])
         if len(rows) < 500:
             continue
         return [Candle(t=t, open=o, high=h_, low=l_, close=c, ticks=0, volume=0.0,

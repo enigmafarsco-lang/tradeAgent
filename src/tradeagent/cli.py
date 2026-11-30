@@ -1015,8 +1015,10 @@ def cmd_studio(cfg: Any, args: Any) -> int:
                   f"{LAST_HCC['kept']:,} بار ماند (فایل جا برای "
                   f"{LAST_HCC['possible']:,} رکورد دارد)")
             if LAST_HCC["kept"] < 0.5 * max(1, LAST_HCC["possible"]):
-                print("  ! کمتر از نصف فایل بار شد — چیدمان مشکوک است "
-                      "(--history-inspect را هم ببین)")
+                print("  ! کمتر از نصف فایل بار شد — چیدمان مشکوک است:")
+                for c_ in LAST_HCC.get("candidates", []):
+                    print(f"    کاندید: رکورد {c_['record']} · آفست {c_['time_off']} · "
+                          f"گام {c_['step_s']}s · {c_['hits']} ضربه")
         if len(cands) < 500:
             print("  کندل کافی نیست (حداقل ۵۰۰ لازم است).")
             return 1
