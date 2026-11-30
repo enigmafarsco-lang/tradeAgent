@@ -138,6 +138,8 @@ def build_parser() -> argparse.ArgumentParser:
                           help="هر چند کندل یک‌بار از مدل بپرس (۲ = سریع‌تر ولی درشت‌تر)")
     p_studio.add_argument("--tsfm-device", dest="tsfm_device", default=None,
                           help="cpu یا cuda (پیش‌فرض: خودکار — اگر کارت هست، cuda)")
+    p_studio.add_argument("--tsfm-regime", dest="tsfm_regime", action="store_true",
+                          help="جدول رژیم نوسان: در کندل‌های پرنوسان آیا جهت مدل سود می‌دهد؟")
     p_studio.add_argument("--tsfm-selftest", dest="tsfm_selftest", action="store_true",
                           help="فقط نصب/کارت/سرعت مدل بنیادی را امتحان کن و برگرد")
     p_studio.add_argument("--bench", action="store_true",
@@ -408,6 +410,39 @@ def cmd_lab_all(cfg: Any, args: Any) -> int:
     return 0
 
 
+def _vol_series(cands: Any, lookback: int = 60) -> list[float]:
+    import math
+
+    out = [0.0] * len(cands)
+    rets = [0.0] + [(cands[i].close - cands[i - 1].close) / cands[i - 1].close * 1e4
+                    for i in range(1, len(cands)) if cands[i - 1].close]
+    for i in range(lookback, len(cands)):
+        seg = rets[i - lookback + 1:i + 1]
+        m = sum(seg) / len(seg)
+        out[i] = math.sqrt(sum((x - m) ** 2 for x in seg) / len(seg))
+    return out
+
+
+def _regime_rows(tbl: dict, cands: Any, horizon: int, cost_bp: float) -> list[dict]:
+    """در کندل‌های پرنوسان، جهت مدل بهتر می‌شود؟ مدل با کنترل هم‌سان در همان третیل سنجیده می‌شود."""
+    vol = _vol_series(cands)
+    keys = [i for i, v in tbl.items() if v.get("direction") and vol[i] > 0]
+    if len(keys) < 60:
+        return []
+    order = sorted(keys, key=lambda i: vol[i])
+    third = len(order) // 3
+    rows = []
+    for name, part in (("کم‌نوسان", order[:third]), ("میان", order[third:2 * third]),
+                      ("پرنوسان", order[2 * third:])):
+        sub = {i: tbl[i] for i in part}
+        m = _hac_stats(sub, cands, horizon, cost_bp)
+        same = {i: {"direction": "up"} for i in part}
+        c = _hac_stats(same, cands, horizon, cost_bp)
+        rows.append({"name": name, "n": m["n"], "model_bp": m["net_bp"], "model_t": m["t"],
+                     "ctrl_bp": c["net_bp"], "ctrl_t": c["t"]})
+    return rows
+
+
 def _naive_vol_auc(cands: Any, horizon: int, move_bp: float = 8.0,
                    lookback: int = 60) -> dict:
     """کنترل برای AUC حرکت بزرگ: آیا نوسان سادهٔ ۶۰ کندل گذشته همین را می‌دهد؟
@@ -624,6 +659,14 @@ def _bench_tsfm_zoo(cands: Any, args: Any) -> int:
                 print(f"  | {kind} | {h} | {sc['n']} | **{sc['hit_pct']}%** "
                       f"({sc['directional']}) | {need}% | {gap_s} | {hac_s} | {mc_s} | {ba_s} | "
                       f"{no_s} | {secs} |")
+                if getattr(args, "tsfm_regime", False):
+                    reg = _regime_rows(tbl, cands, h, args.cost_bp)
+                    if reg:
+                        print(f"  · رژیم نوسان {kind} h{h}:")
+                        for r in reg:
+                            print(f"    | {r['name']} | {r['n']} | مدل {r['model_bp']:+.2f}bp "
+                                  f"(t {r['model_t']:+.2f}) | کنترل {r['ctrl_bp']:+.2f}bp "
+                                  f"(t {r['ctrl_t']:+.2f}) |")
                 done_any = True
             # مدل بعدی روی همان کارت جا شود، نه اینکه با OOM رد شود
             del forecaster
