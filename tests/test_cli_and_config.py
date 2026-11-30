@@ -303,3 +303,16 @@ def test_bench_can_score_the_pretrained_model(tmp_path, monkeypatch, capsys) -> 
     assert rc == 0
     assert "دقت جهت‌دار" in out and "لازم برای سربه‌سر" in out
     assert "| chronos |" in out                     # ردیف مدل، با نام خودش
+
+
+def test_mcp_command_resolves_from_repo_venv(tmp_path, monkeypatch) -> None:
+    """اگر ``trade-mcp`` روی PATH نباشد، نسخهٔ داخل ~/trade-mcp/.venv پیدا شود."""
+    from tradeagent.mcp_client import _resolve_server_cmd
+
+    exe = tmp_path / "trade-mcp/.venv/bin/trade-mcp"
+    exe.parent.mkdir(parents=True)
+    exe.write_text("#!/bin/sh\n")
+    exe.chmod(0o755)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr("shutil.which", lambda _x: None)
+    assert _resolve_server_cmd("trade-mcp serve") == f"{exe} serve"

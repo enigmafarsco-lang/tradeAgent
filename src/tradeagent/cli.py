@@ -429,14 +429,13 @@ def cmd_history_where(cfg: Any, args: Any) -> int:
     if not client.command:
         print("  پل MCP تنظیم نشده (mcp.server_cmd). با ``trade-mcp serve`` یا configs/local.toml.")
         return 1
+    raw = None
     try:
         client.start()
         raw = client.call_tool("mt5_status", {})
     except Exception as exc:                     # noqa: BLE001
-        print(f"  پل پاسخ نداد: {exc}")
-        client.close()
-        return 1
-    text = _as_text(raw) if isinstance(raw, dict) else str(raw)
+        print(f"  پل پاسخ نداد: {exc} → بدون پل هم دیسک را می‌گردم")
+    text = _as_text(raw) if isinstance(raw, dict) else str(raw or "")
 
     def dig(obj: Any, key: str, depth: int = 0) -> Any:
         """هر جا در درخت پاسخ باشد (پاسخ‌ها گاهی رشتهٔ JSON تودرتو هستند)."""
@@ -477,6 +476,23 @@ def cmd_history_where(cfg: Any, args: Any) -> int:
     if not win:
         m = re.search(r'"data_path"\s*:\s*"([^"]+)"', text)
         win = m.group(1) if m else ""
+    if not win:
+        # پل نبود؛ روی دیسک بگرد (پیشوند فعلی، .wine و درایو ویندوز اگر هست)
+        from .history import scan_mt5_histories
+
+        roots = [prefix, Path.home() / ".wine", "/mnt/c/Users"]
+        found = scan_mt5_histories(roots)
+        if not found:
+            print("  روی دیسک هم هیچ *.hcc تاریخ MT5 پیدا نشد.")
+            print("  یعنی ترمینال تاریخ کندلی ذخیره نکرده — چارت XAUUSD_i M1 را عقب ببر.")
+            client.close()
+            return 0
+        for f in found:
+            print(f"  · {f['server']}/{f['symbol']}: {len(f['files'])} فایل · {f['mb']}MB · "
+                  f"{', '.join(f['files'][:6])}")
+            print(f"    HISTORY={f['dir']}")
+        client.close()
+        return 0
     if not win:
         print("  data_path از پل نیامد (EA قدیمی؟). مسیر را دستی: --history <csv>")
         client.close()

@@ -264,3 +264,29 @@ def windows_to_linux(win_path: str, prefix: str | Path) -> Path | None:
     if len(drive) == 1:
         return Path(prefix).expanduser() / f"drive_{drive.lower()}" / rest
     return None
+
+
+def scan_mt5_histories(roots: Sequence[str | Path], limit: int = 20) -> list[dict]:
+    """پوشه‌های تاریخ MT5 را بدون پل پیدا کن: `bases/<server>/history/<symbol>/*.hcc`."""
+    out: list[dict] = []
+    seen: set[str] = set()
+    for root in roots:
+        base = Path(str(root)).expanduser()
+        if not base.is_dir():
+            continue
+        for path in base.rglob("history"):
+            if not path.is_dir() or "/bases/" not in str(path).replace("\\", "/"):
+                continue
+            for sym in path.iterdir():
+                if not sym.is_dir():
+                    continue
+                hccs = sorted(sym.glob("*.hcc"))
+                if not hccs or str(sym) in seen:
+                    continue
+                seen.add(str(sym))
+                size = sum(f.stat().st_size for f in hccs) / 1e6
+                out.append({"dir": sym, "server": path.parent.name, "symbol": sym.name,
+                            "files": [f.name for f in hccs], "mb": round(size, 1)})
+                if len(out) >= limit:
+                    return out
+    return out

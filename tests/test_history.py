@@ -106,3 +106,16 @@ def test_windows_to_linux_paths() -> None:
         == str(Path.home() / "Wine/drive_c/Users/joshua/AppData/Roaming/MetaQuotes/Terminal/X")
     assert str(windows_to_linux(r"Z:\home\joshua\mt5", "~/Wine")) == "/home/joshua/mt5"
     assert windows_to_linux("", "~/Wine") is None
+
+
+def test_scan_mt5_histories(tmp_path: Path) -> None:
+    from tradeagent.history import scan_mt5_histories
+
+    sym = tmp_path / "terminal/AAA/bases/Alpari-MT5-Demo/history/XAUUSD_i"
+    sym.mkdir(parents=True)
+    (sym / "2024.hcc").write_bytes(b"\x00" * 1000)
+    (sym / "2025.hcc").write_bytes(b"\x00" * 1000)
+    found = scan_mt5_histories([tmp_path])
+    assert found and found[0]["symbol"] == "XAUUSD_i"
+    assert found[0]["server"] == "Alpari-MT5-Demo"
+    assert len(found[0]["files"]) == 2

@@ -312,6 +312,31 @@ def _as_text(result: dict[str, Any]) -> str:
     return "\n".join(parts).strip()
 
 
+def _resolve_server_cmd(command: str) -> str:
+    """اگر ``trade-mcp`` روی PATH نبود، نسخهٔ نصبی داخل ریپو/venv را پیدا کن.
+    (روی سیستم کاربر `~/trade-mcp/.venv/bin/trade-mcp` هست ولی در PATH نیست.)"""
+    import shutil
+    from pathlib import Path as _P
+
+    parts = command.split()
+    if not parts:
+        return command
+    head = parts[0]
+    if shutil.which(head):
+        return command
+    candidates = [
+        _P.home() / "trade-mcp/.venv/bin/trade-mcp",
+        _P.home() / "Documents/GitHub/trade-mcp/.venv/bin/trade-mcp",
+        _P.home() / ".local/bin/trade-mcp",
+        _P.home() / "trade-mcp/trade-mcp",
+        _P("/usr/local/bin/trade-mcp"),
+    ]
+    for c in candidates:
+        if c.exists():
+            return " ".join([str(c)] + parts[1:])
+    return command
+
+
 def mcp_from_config(cfg: Any, enabled: bool | None = None) -> MCPClient:
     """MCPClient از بخش ``[mcp]`` کانفیگ (یا متغیر محیطی)."""
     command = cfg.get("mcp.server_cmd", os.environ.get("TRADEAGENT_MCP_CMD", ""))
@@ -327,7 +352,7 @@ def mcp_from_config(cfg: Any, enabled: bool | None = None) -> MCPClient:
     if port:
         child_env["TRADE_MCP_PORT"] = str(port)
     return MCPClient(
-        command=command or None,
+        command=_resolve_server_cmd(command) if command else None,
         timeout_s=float(cfg.get("mcp.timeout_s", 25.0)),
         enabled=enabled,
         env=child_env,
