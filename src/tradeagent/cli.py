@@ -495,6 +495,22 @@ def _bench_tsfm_zoo(cands: Any, args: Any) -> int:
         print("  | مدل | افق | نمونه | دقت جهت‌دار | لازم برای سربه‌سر | فاصله | "
               "خالص bp/معامله · t (HAC) | بدون هم‌پوشانی | خنثی | ثانیه |")
         print("  | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+        for h in horizons:
+            # کنترل: «همیشه بالا» با همان افق و همان هزینه — اگر مدل از این جلو نزند،
+            # آنچه دیده‌ای دریفت بازار بوده، نه دانستن مدل.
+            base_tbl = {i: {"direction": "up", "p_up": 1.0}
+                        for i in range(0, len(cands) - h)}
+            bh = _hac_stats(base_tbl, cands, h, args.cost_bp)
+            bn = _nonoverlap_stats(base_tbl, cands, h, args.cost_bp)
+            bwall = breakeven_table(cands, (h,), cost_bp=args.cost_bp)
+            bneed = bwall[0]["breakeven_pct"] if bwall else None
+            bhit = round(100.0 * sum(1 for i in base_tbl
+                                     if cands[i + h].close > cands[i].close) / max(1, len(base_tbl)), 1)
+            bgap = f"{bneed - bhit:+.1f}" if bneed is not None else "—"
+            print(f"  | «همیشه بالا» (کنترل) | {h} | {len(base_tbl)} | {bhit}% | "
+                  f"{bneed if bneed is not None else '—'}% | {bgap} | "
+                  f"{bh['net_bp']:+.2f}bp | {bh['t']:+.2f} ({bh['n']}) | "
+                  f"{bn['net_bp']:+.2f}bp · t {bn['t']:+.2f} · {bn['n']} معامله | — | — |")
         done_any = False
         for kind in kinds:
             try:
