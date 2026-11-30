@@ -408,6 +408,22 @@ def cmd_lab_all(cfg: Any, args: Any) -> int:
     return 0
 
 
+def _naive_vol_auc(cands: Any, horizon: int, move_bp: float = 8.0,
+                   lookback: int = 60) -> dict:
+    """کنترل برای AUC حرکت بزرگ: آیا نوسان سادهٔ ۶۰ کندل گذشته همین را می‌دهد؟
+    اگر بله، مدل چیزی به «نوسان خوشه‌ای می‌ماند» اضافه نکرده."""
+    import math
+
+    rets = [(cands[i].close - cands[i - 1].close) / cands[i - 1].close * 1e4
+            for i in range(1, len(cands)) if cands[i - 1].close]
+    tbl: dict[int, dict] = {}
+    for i in range(lookback, len(cands) - horizon):
+        seg = rets[i - lookback:i]
+        m = sum(seg) / len(seg)
+        tbl[i] = {"spread_bp": math.sqrt(sum((x - m) ** 2 for x in seg) / len(seg))}
+    return _band_auc(tbl, cands, horizon, move_bp)
+
+
 def _band_auc(tbl: dict, cands: Any, horizon: int, move_bp: float = 8.0) -> dict:
     """آیا مدل می‌داند «کِی حرکت بزرگ می‌شود»؟ رتبه‌بندی با پهنای بازهٔ ۸۰٪.
     AUC ۰.۵ = نمی‌داند، بالای ۰.۶ = می‌داند. (جهت را نمی‌داند؛ این سؤال جداست.)"""
@@ -543,6 +559,10 @@ def _bench_tsfm_zoo(cands: Any, args: Any) -> int:
                   f"{bneed if bneed is not None else '—'}% | {bgap} | "
                   f"{bh['net_bp']:+.2f}bp | {bh['t']:+.2f} ({bh['n']}) | "
                   f"{bn['net_bp']:+.2f}bp · t {bn['t']:+.2f} · {bn['n']} معامله | — | — |")
+            nv = _naive_vol_auc(cands, h)
+            nv_s = f"{nv['auc']} (پایه {nv['base_pct']}%)" if nv["auc"] is not None else "—"
+            print(f"  | «نوسان ساده» (کنترل) | {h} | {nv['n']} | — | — | — | — | — | — | "
+                  f"{nv_s} | — | — |")
         done_any = False
         for kind in kinds:
             try:
