@@ -151,59 +151,68 @@ _HCC_SIZES = (60, 56, 52, 48, 44, 40, 64)
 _HCC_PRICE_SLOTS = (8, 12, 16, 24)          # جای double چهار قیمت نسبت به شروع رکورد
 
 
-def _m1_run(rows: list[tuple]) -> list[tuple]:
-    """بلندترین رشتهٔ یک‌دقیقه‌ای (با پرش تعطیلات) — فایل می‌تواند چند تایم‌فریم داشته باشد."""
+_STEPS = (60, 120, 300, 900, 1800, 3600, 14400, 86400)
+
+
+def _keep_step(rows: list[tuple], step: int) -> list[tuple]:
+    """قطعه‌هایی که گامشان «step» است (پرش تعطیلات مجاز)؛ فایل می‌تواند چند
+    تایم‌فریم داشته باشد، پس قطعه‌های باریک دور انداخته می‌شوند."""
     if len(rows) < 2:
         return rows
-    best: list[tuple] = []
+    keep: list[tuple] = []
     cur: list[tuple] = [rows[0]]
     for prev, row in zip(rows, rows[1:]):
         gap = row[0] - prev[0]
-        if gap == 60 or gap > 3600:
+        if gap == step or gap > step * 10:
             cur.append(row)
         else:
-            if len(cur) > len(best):
-                best = cur
+            if len(cur) >= 200:
+                keep.extend(cur)
             cur = [row]
-    if len(cur) > len(best):
-        best = cur
-    return best
+    if len(cur) >= 200:
+        keep.extend(cur)
+    return keep
 
 
 def _epo(c: float) -> float:
     return 1.55e9 <= c <= 1.95e9
 
 
-def _probe_layout(raw: bytes) -> tuple[int, int, float] | None:
-    """اندازهٔ رکورد و آفست زمانی را از خود داده پیدا کن: بیشترین تعداد زمانِ
-    معقول با گام مضرب ۶۰ ثانیه."""
+def _layouts(raw: bytes, limit: int = 6) -> list[tuple[int, int, int, int, float]]:
+    """چیدمان و گام زمانی را از خود داده پیدا کن.
+    برمی‌گرداند [(size, off, step, hits, ratio)] — بهترین اول."""
     import struct
 
-    best: tuple[int, int, float] | None = None
-    best_score = 0.0
+    found: list[tuple[int, int, int, int, float]] = []
     for size in _HCC_SIZES:
         if len(raw) // size < 500:
             continue
         for off in range(0, min(size, 16)):
             prev = None
-            good = total = 0
+            hist: dict[int, int] = {}
+            total = 0
             pos = off
-            while pos + 8 <= len(raw):
+            budget = 8000                     # نمونهٔ کافی برای تشخیص، بدون خواندن کل فایل
+            while pos + 8 <= len(raw) and budget > 0:
+                budget -= 1
                 (t,) = struct.unpack_from("<q", raw, pos)
                 pos += size
                 if not _epo(t):
                     continue
                 total += 1
-                if prev is not None and 0 < t - prev <= 3 * 86400 and (t - prev) % 60 == 0:
-                    good += 1
+                if prev is not None:
+                    d = t - prev
+                    if 0 < d <= 86400:
+                        hist[d] = hist.get(d, 0) + 1
                 prev = t
-            if total < 500:
+            if total < 400 or not hist:
                 continue
-            score = good / total * total ** 0.5
-            if score > best_score:
-                best_score = score
-                best = (size, off, good / total)
-    return best
+            step, hits = max(hist.items(), key=lambda kv: kv[1])
+            if hits < 300 or step not in _STEPS:
+                continue
+            found.append((size, off, step, hits, hits / max(1, total)))
+    found.sort(key=lambda x: -x[3])
+    return found[:limit]
 
 
 def _records(raw: bytes, size: int, off: int) -> list[tuple]:
@@ -246,36 +255,38 @@ def _records(raw: bytes, size: int, off: int) -> list[tuple]:
 
 def read_hcc(path: Path) -> list[Candle]:
     """فایل تاریخ خود MT5 (`.hcc` در `Bases/<server>/history/<symbol>/`).
-    قالب مستند نیست: اندازهٔ رکورد و آفست زمان از خود داده حدس زده و اعتبارسنجی می‌شود."""
+    قالب مستند نیست: اندازهٔ رکورد، آفست زمان و گام زمانی از خود داده پیدا می‌شود."""
     raw = path.read_bytes()
     if len(raw) < 500 * 40:
         return []
-    probe = _probe_layout(raw)
-    if not probe:
-        return []
-    size, off, _ratio = probe
-    rows = _records(raw, size, off)
-    rows = _m1_run(rows)
-    return [Candle(t=t, open=o, high=h_, low=l_, close=c, ticks=0, volume=0.0,
-                   big_ticks=0, flips=0, span_sec=60, up_vol=0.0, down_vol=0.0,
-                   vwap_dist_bp=0.0)
-            for t, o, h_, l_, c, _v in rows]
+    for size, off, step, _hits, _ratio in _layouts(raw):
+        rows = _keep_step(_records(raw, size, off), step)
+        if len(rows) < 500:
+            continue
+        return [Candle(t=t, open=o, high=h_, low=l_, close=c, ticks=0, volume=0.0,
+                       big_ticks=0, flips=0, span_sec=step, up_vol=0.0, down_vol=0.0,
+                       vwap_dist_bp=0.0)
+                for t, o, h_, l_, c, _v in rows]
+    return []
 
 
 def inspect_hcc(path: Path) -> dict:
     """برای وقتی که خواندن نشد: چه دید و چرا رد کرد."""
     raw = path.read_bytes()
-    probe = _probe_layout(raw)
-    out: dict = {"bytes": len(raw), "head": raw[:96].hex(" "), "layout": None, "bars": 0}
-    if probe:
-        size, off, ratio = probe
-        rows = _m1_run(_records(raw, size, off))
-        out.update(layout={"record": size, "time_off": off, "ratio": round(ratio, 3)},
-                   raw_records=len(_records(raw, size, off)), bars=len(rows))
-        if rows:
-            out["first"] = rows[0][0]
-            out["last"] = rows[-1][0]
-            out["close"] = round(rows[-1][4], 2)
+    out: dict = {"bytes": len(raw), "head": raw[:96].hex(" "), "layout": None, "bars": 0,
+                 "candidates": []}
+    cands = _layouts(raw)
+    for size, off, step, hits, ratio in cands:
+        out["candidates"].append({"record": size, "time_off": off, "step_s": step,
+                                  "hits": hits, "ratio": round(ratio, 3)})
+    for size, off, step, hits, ratio in cands:
+        rows = _keep_step(_records(raw, size, off), step)
+        if len(rows) >= 500:
+            out.update(layout={"record": size, "time_off": off, "step_s": step,
+                               "ratio": round(ratio, 3)},
+                       raw_records=len(_records(raw, size, off)), bars=len(rows),
+                       first=rows[0][0], last=rows[-1][0], close=round(rows[-1][4], 2))
+            break
     return out
 
 

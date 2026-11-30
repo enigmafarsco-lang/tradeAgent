@@ -928,8 +928,13 @@ def cmd_studio(cfg: Any, args: Any) -> int:
                 print(f"  نیست: {f}")
                 continue
             info = inspect_hcc(f)
-            print(f"  {f.name}: {info['bytes']:,} بایت · چیدمان {info['layout']} · "
-                  f"بار {info['bars']:,}")
+            lay = info["layout"] or {}
+            print(f"  {f.name}: {info['bytes']:,} بایت · بار {info['bars']:,} · "
+                  f"رکورد {lay.get('record', '?')} بایتی · آفست زمان {lay.get('time_off', '?')} · "
+                  f"گام {lay.get('step_s', '?')} ثانیه")
+            for c in info.get("candidates", [])[:3]:
+                print(f"    کاندید: رکورد {c['record']} · آفست {c['time_off']} · "
+                      f"گام {c['step_s']}s · {c['hits']} ضربه · نسبت {c['ratio']}")
             if info.get("first"):
                 a = _dt.datetime.fromtimestamp(info["first"], _dt.timezone.utc)
                 b = _dt.datetime.fromtimestamp(info["last"], _dt.timezone.utc)
@@ -946,6 +951,15 @@ def cmd_studio(cfg: Any, args: Any) -> int:
             cands = load_bars(args.history)
         except (FileNotFoundError, ValueError) as exc:
             print(f"  تاریخ‌فایل: {exc}")
+            from .history import discover as _disc, inspect_hcc
+
+            for f in [x for x in _disc(args.history) if x.suffix.lower() == ".hcc"][:3]:
+                info = inspect_hcc(f)
+                lay = info["layout"] or {}
+                print(f"  · {f.name}: {info['bytes']:,} بایت · رکورد "
+                      f"{lay.get('record', '?')} · آفست {lay.get('time_off', '?')} · "
+                      f"گام {lay.get('step_s', '?')}s · بار {info['bars']}")
+                print(f"    سربرگ: {info['head'][:72]}")
             return 1
         print(f"  داده: {_hist_summary(cands)} · از {args.history}")
         if len(cands) < 500:
