@@ -408,6 +408,38 @@ def cmd_lab_all(cfg: Any, args: Any) -> int:
     return 0
 
 
+def _band_auc(tbl: dict, cands: Any, horizon: int, move_bp: float = 8.0) -> dict:
+    """آیا مدل می‌داند «کِی حرکت بزرگ می‌شود»؟ رتبه‌بندی با پهنای بازهٔ ۸۰٪.
+    AUC ۰.۵ = نمی‌داند، بالای ۰.۶ = می‌داند. (جهت را نمی‌داند؛ این سؤال جداست.)"""
+    rows = []
+    for i, v in tbl.items():
+        if "spread_bp" not in v:
+            return {"auc": None, "base_pct": None, "n": 0}
+        rows.append((v["spread_bp"], abs(cands[i + horizon].close - cands[i].close)
+                     / cands[i].close * 1e4))
+    n = len(rows)
+    if n < 30:
+        return {"auc": None, "base_pct": None, "n": n}
+    pos = sum(1 for _, m in rows if m > move_bp)
+    neg = n - pos
+    if not pos or not neg:
+        return {"auc": None, "base_pct": round(100.0 * pos / n, 1), "n": n}
+    order = sorted(range(n), key=lambda k: rows[k][0])
+    ranks = [0.0] * n
+    k = 0
+    while k < n:                                   # رتبهٔ مساوی = میانگین رتبه‌ها
+        j = k
+        while j + 1 < n and rows[order[j + 1]][0] == rows[order[k]][0]:
+            j += 1
+        avg = (k + 1 + j + 1) / 2.0
+        for slot in range(k, j + 1):
+            ranks[order[slot]] = avg
+        k = j + 1
+    s_pos = sum(ranks[k] for k in range(n) if rows[k][1] > move_bp)
+    auc = (s_pos - pos * (pos + 1) / 2.0) / (pos * neg)
+    return {"auc": round(auc, 3), "base_pct": round(100.0 * pos / n, 1), "n": n}
+
+
 def _hac_stats(tbl: dict, cands: Any, horizon: int, cost_bp: float) -> dict:
     """همهٔ تصمیم‌ها را نگه می‌دارد ولی هم‌بستگی سریالی را در خطای معیار حساب می‌کند
     (Newey–West). دورانداختن ۹۸٪ نمونه (روش بدون هم‌پوشانی) قدرت آزمون را می‌کُشد."""
@@ -566,9 +598,12 @@ def _bench_tsfm_zoo(cands: Any, args: Any) -> int:
                 mc_s = (f"{mc['net_bp']:+.2f}bp | t {mc['t']:+.2f}" if mc["n"] else "—")
                 no_s = (f"{no['net_bp']:+.2f}bp · t {no['t']:+.2f} · {no['n']} معامله"
                         if no["n"] else "—")
+                ba = _band_auc(tbl, cands, h)
+                ba_s = (f"{ba['auc']} (پایه {ba['base_pct']}%)" if ba["auc"] is not None
+                        else "—")
                 print(f"  | {kind} | {h} | {sc['n']} | **{sc['hit_pct']}%** "
-                      f"({sc['directional']}) | {need}% | {gap_s} | {hac_s} | {mc_s} | {no_s} | "
-                      f"{sc['flat_pct']}% | {secs} |")
+                      f"({sc['directional']}) | {need}% | {gap_s} | {hac_s} | {mc_s} | {ba_s} | "
+                      f"{no_s} | {secs} |")
                 done_any = True
             # مدل بعدی روی همان کارت جا شود، نه اینکه با OOM رد شود
             del forecaster

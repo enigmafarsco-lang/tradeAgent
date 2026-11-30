@@ -681,6 +681,9 @@ def tsfm_table(
                 "reason": (f"{source}: بستهٔ پیش‌بینی‌شده {entry['median']:.2f} "
                            f"({move_bp:+.1f}bp) · بازهٔ ۸۰٪ {entry['q10']:.2f}–{entry['q90']:.2f}"),
                 "horizon": horizon,
+                "median_bp": round(move_bp, 2),
+                # پهنای بازهٔ ۸۰٪ = «مدل چقدر انتظار حرکت دارد» (برای سؤال بزرگی حرکت)
+                "spread_bp": round((entry["q90"] - entry["q10"]) / last * 1e4, 2) if last else 0.0,
                 "actual_bp": round((exit_px / last - 1.0) * 1e4, 1) if last else 0.0,
             }
         done += len(chunk)

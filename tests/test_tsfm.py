@@ -130,6 +130,29 @@ def test_no_gpu_means_no_silent_cpu(monkeypatch) -> None:
     assert "درایور NVIDIA روی این سیستم لود نشده" in report
 
 
+def test_band_auc_sees_big_moves_and_nothing_else() -> None:
+    """AUC پهنای بازه: ۱ = مدل حرکت بزرگ را می‌فهمد، ۰.۵ = نمی‌فهمد."""
+    import random
+
+    from tradeagent.cli import _band_auc
+    from tradeagent.tsfm import Candle
+
+    def C(px: float) -> Candle:
+        return Candle(t=0, open=px, high=px, low=px, close=px, ticks=1, volume=1, big_ticks=0,
+                      flips=0, span_sec=60, up_vol=0, down_vol=0, vwap_dist_bp=0)
+
+    def build(actual: list[float], spread: list[float]) -> dict:
+        n = len(actual)
+        cands = [C(100.0) for _ in range(n)] + [C(100.0 * (1 + m / 1e4)) for m in actual]
+        return _band_auc({i: {"spread_bp": s} for i, s in enumerate(spread)}, cands, n)
+
+    rnd = random.Random(3)
+    actual = [rnd.choice([2.0, 15.0]) for _ in range(200)]
+    assert build(actual, actual)["auc"] == 1.0
+    assert abs(build(actual, [rnd.choice([2.0, 15.0]) for _ in range(200)])["auc"] - 0.5) < 0.1
+    assert build(actual, [-a for a in actual])["auc"] == 0.0
+
+
 def test_unknown_backend_defaults_are_declared() -> None:
     assert BACKENDS["chronos"]["context"] > 0
     assert "install-tsfm.sh" in BACKENDS["chronos"]["install"]
