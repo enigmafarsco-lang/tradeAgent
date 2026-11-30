@@ -109,7 +109,9 @@ build="/tmp/mt5build"
 mkdir -p "$build"
 cp -f "$mq5" "$build/"
 bwin="Z:${build//\//\\}\\$(basename "$mq5")"
-incwin="Z:${mql5_dir//\//\\}"
+# /inc با فاصله در «Program Files» نصفه می‌شود؛ یک لینک بی‌فاصله به MQL5 می‌سازیم
+ln -sfn "$mql5_dir" "$build/mql5"
+incwin="Z:${build//\//\\}\\mql5"
 
 try_build() {   # $1=توضیح، بقیه=سوییچ
   local label="$1"; shift
@@ -147,7 +149,9 @@ try_quoted() {
   return 1
 }
 
-if try_quoted "کوتیشن داخلی" || try_build "tmp بی‌فاصله + portable" /portable \
+if try_build "tmp + inc بی‌فاصله" \
+   || try_build "tmp + inc بی‌فاصله + portable" /portable \
+   || try_quoted "کوتیشن داخلی" || try_build "tmp بی‌فاصله + portable" /portable \
    || try_build "tmp بی‌فاصله" \
    || try_compile "portable" /portable \
    || try_compile "بدون سوییچ" ; then
