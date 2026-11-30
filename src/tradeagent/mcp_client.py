@@ -315,6 +315,7 @@ def _as_text(result: dict[str, Any]) -> str:
 def _resolve_server_cmd(command: str) -> str:
     """اگر ``trade-mcp`` روی PATH نبود، نسخهٔ نصبی داخل ریپو/venv را پیدا کن.
     (روی سیستم کاربر `~/trade-mcp/.venv/bin/trade-mcp` هست ولی در PATH نیست.)"""
+    import os
     import shutil
     from pathlib import Path as _P
 
@@ -332,8 +333,21 @@ def _resolve_server_cmd(command: str) -> str:
         _P("/usr/local/bin/trade-mcp"),
     ]
     for c in candidates:
-        if c.exists():
+        if c.exists() and os.access(c, os.X_OK):
             return " ".join([str(c)] + parts[1:])
+    # آخرین راه: خودِ فایل اجرایی را در خانه بگرد (کند ولی یک‌بار)
+    try:
+        import subprocess
+
+        hit = subprocess.run(
+            ["find", str(_P.home()), "-maxdepth", "7", "-type", "f", "-name", head,
+             "-perm", "-u+x", "-print", "-quit"],
+            capture_output=True, text=True, timeout=25,
+        ).stdout.strip().splitlines()
+        if hit:
+            return " ".join([hit[0]] + parts[1:])
+    except (OSError, subprocess.SubprocessError):
+        pass
     return command
 
 

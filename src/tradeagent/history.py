@@ -290,3 +290,32 @@ def scan_mt5_histories(roots: Sequence[str | Path], limit: int = 20) -> list[dic
                 if len(out) >= limit:
                     return out
     return out
+
+
+def find_symbol_data(roots: Sequence[str | Path], symbol: str = "XAUUSD",
+                     limit: int = 25) -> list[dict]:
+    """هر چیزی که MT5 برای این نماد روی دیسک نوشته: history (`.hcc`)، ticks (`.tkc`),
+    custom و… — تا معلوم شود ترمینال تاریخ را کجا و با چه پسوندی ذخیره می‌کند."""
+    out: list[dict] = []
+    key = symbol.lower()
+    for root in roots:
+        base = Path(str(root)).expanduser()
+        if not base.is_dir():
+            continue
+        for path in base.rglob("*"):
+            try:
+                if not path.is_dir() or key not in path.name.lower():
+                    continue
+            except OSError:
+                continue
+            files = [f for f in path.iterdir() if f.is_file()]
+            if not files:
+                continue
+            size = sum(f.stat().st_size for f in files) / 1e6
+            newest = max(f.stat().st_mtime for f in files)
+            kinds = sorted({f.suffix.lower() for f in files})
+            out.append({"dir": path, "files": len(files), "mb": round(size, 1),
+                        "kinds": kinds, "newest": newest})
+            if len(out) >= limit:
+                return sorted(out, key=lambda d: -d["mb"])
+    return sorted(out, key=lambda d: -d["mb"])

@@ -480,11 +480,26 @@ def cmd_history_where(cfg: Any, args: Any) -> int:
         # پل نبود؛ روی دیسک بگرد (پیشوند فعلی، .wine و درایو ویندوز اگر هست)
         from .history import scan_mt5_histories
 
-        roots = [prefix, Path.home() / ".wine", "/mnt/c/Users"]
+        roots = [prefix, Path.home() / ".wine", "/mnt/c/Users", Path.home()]
         found = scan_mt5_histories(roots)
         if not found:
-            print("  روی دیسک هم هیچ *.hcc تاریخ MT5 پیدا نشد.")
-            print("  یعنی ترمینال تاریخ کندلی ذخیره نکرده — چارت XAUUSD_i M1 را عقب ببر.")
+            from .history import find_symbol_data
+
+            hits = find_symbol_data(roots, (args.symbol or "XAUUSD_i").split("_")[0])
+            if hits:
+                import datetime as _dt
+
+                print("  هیچ *.hcc نبود؛ ولی MT5 این چیزها را برای طلا نوشته:")
+                for h_ in hits[:10]:
+                    when = _dt.datetime.fromtimestamp(h_["newest"]).strftime("%Y-%m-%d")
+                    print(f"  · {h_['dir']} · {h_['files']} فایل · {h_['mb']}MB · "
+                          f"{'/'.join(h_['kinds'])} · آخرین {when}")
+                best_ = next((h_ for h_ in hits if ".hcc" in h_["kinds"]), None)
+                if best_:
+                    print(f"    HISTORY={best_['dir']}")
+            else:
+                print("  روی دیسک هیچ اثری از تاریخ طلا نیست (نه .hcc، نه .tkc).")
+                print("  در MT5 چارت XAUUSD_i را روی M1 بگذار و با Home عقب برو، بعد دوباره.")
             client.close()
             return 0
         for f in found:
