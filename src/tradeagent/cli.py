@@ -139,6 +139,8 @@ def build_parser() -> argparse.ArgumentParser:
                           help="هر چند کندل یک‌بار از مدل بپرس (۲ = سریع‌تر ولی درشت‌تر)")
     p_studio.add_argument("--tsfm-device", dest="tsfm_device", default=None,
                           help="cpu یا cuda (پیش‌فرض: خودکار — اگر کارت هست، cuda)")
+    p_studio.add_argument("--history-inspect", dest="history_inspect", default=None,
+                          help="یک فایل .hcc را بشکاف: چیدمان رکورد، بارها، سربرگ")
     p_studio.add_argument("--history-where", dest="history_where", action="store_true",
                           help="پوشهٔ دادهٔ MT5 را از پل بپرس و تاریخ‌های موجود را نشان بده")
     p_studio.add_argument("--history", default=None,
@@ -911,6 +913,29 @@ def cmd_studio(cfg: Any, args: Any) -> int:
         return 0
 
     print(f"═══ استودیو: {symbol} · گام {args.step_min} دقیقه · افق {args.horizon} کندل ═══")
+    if getattr(args, "history_inspect", False):
+        import datetime as _dt
+
+        from .history import inspect_hcc
+
+        target = Path(args.history_inspect).expanduser()
+        if target.is_dir():
+            files = sorted(target.glob("*.hcc"))
+        else:
+            files = [target]
+        for f in files:
+            if not f.exists():
+                print(f"  نیست: {f}")
+                continue
+            info = inspect_hcc(f)
+            print(f"  {f.name}: {info['bytes']:,} بایت · چیدمان {info['layout']} · "
+                  f"بار {info['bars']:,}")
+            if info.get("first"):
+                a = _dt.datetime.fromtimestamp(info["first"], _dt.timezone.utc)
+                b = _dt.datetime.fromtimestamp(info["last"], _dt.timezone.utc)
+                print(f"    {a:%Y-%m-%d %H:%M} → {b:%Y-%m-%d %H:%M} · آخرین قیمت {info['close']}")
+            print(f"    سربرگ: {info['head'][:96]}")
+        return 0
     if getattr(args, "history_where", False):
         return cmd_history_where(cfg, args)
     if getattr(args, "history", None) and getattr(args, "bench", False):

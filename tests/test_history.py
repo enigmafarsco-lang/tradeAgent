@@ -148,3 +148,41 @@ def test_hcc_with_two_timeframes_keeps_m1(tmp_path: Path) -> None:
     cs = read_hcc(f)
     assert len(cs) >= 1200
     assert all(b.t - a.t == 60 for a, b in zip(cs, cs[1:]))
+
+
+def _hcc_blob(size: int, header: bytes, price_off: int, n: int = 800) -> bytes:
+    import datetime as dt
+    import random
+    import struct
+
+    rnd = random.Random(3)
+    px = 4000.0
+    t0 = int(dt.datetime(2026, 1, 5, tzinfo=dt.timezone.utc).timestamp())
+    out = bytearray(header)
+    for i in range(n):
+        o = px
+        px *= 1 + rnd.gauss(0, 1e-4)
+        rec = bytearray(size)
+        struct.pack_into("<q", rec, 0, t0 + i * 60)
+        struct.pack_into("<4d", rec, price_off, o, max(o, px), min(o, px), px)
+        struct.pack_into("<i", rec, size - 4, 90)
+        out += rec
+    return bytes(out)
+
+
+@pytest.mark.parametrize("size,header,price_off", [
+    (60, b"HC\x01\x00", 8),
+    (48, b"", 8),
+    (56, b"\x00" * 8, 16),
+    (52, b"", 12),
+])
+def test_hcc_layout_autodetect(tmp_path: Path, size: int, header: bytes, price_off: int) -> None:
+    """چیدمان رکورد از خود داده پیدا می‌شود، نه از حدس."""
+    from tradeagent.history import read_hcc
+
+    f = tmp_path / f"{size}.hcc"
+    f.write_bytes(_hcc_blob(size, header, price_off))
+    cs = read_hcc(f)
+    assert len(cs) == 800
+    assert all(b.t - a.t == 60 for a, b in zip(cs, cs[1:]))
+    assert 3000 < cs[-1].close < 5000

@@ -146,35 +146,20 @@ def read_csv(path: Path) -> list[Candle]:
     return candles
 
 
-_HCC_LAYOUTS = (
-    ("<qddddqiq", 60),      # time, O,H,L,C, tick_volume, spread, real_volume
-    ("<qddddq", 52),        # بدون real_volume
-)
-
-
-def _plausible(times: list[int], closes: list[float]) -> bool:
-    if len(times) < 500:
-        return False
-    if any(b <= a for a, b in zip(times, times[1:])):
-        return False
-    if not all(50.0 < c < 1e6 for c in closes[:: max(1, len(closes) // 500)]):
-        return False
-    if not (946684800 <= times[0] <= 4102444800):          # ۲۰۰۰ تا ۲۱۰۰
-        return False
-    steps = sorted({b - a for a, b in zip(times[:2000], times[1:2001])})
-    return bool(steps) and steps[0] <= 60 <= steps[-1]
+# چیدمان‌های ممکن فایل تاریخ MT5 — خودِ فایل انتخاب می‌کند
+_HCC_SIZES = (60, 56, 52, 48, 44, 40, 64)
+_HCC_PRICE_SLOTS = (8, 12, 16, 24)          # جای double چهار قیمت نسبت به شروع رکورد
 
 
 def _m1_run(rows: list[tuple]) -> list[tuple]:
-    """در فایل تاریخ MT5 ممکن است چند تایم‌فریم باشد؛ بلندترین رشتهٔ یک‌دقیقه‌ای
-    (با پرش‌های آخر هفته) را جدا کن — همان چیزی که برای سنجش می‌خواهیم."""
+    """بلندترین رشتهٔ یک‌دقیقه‌ای (با پرش تعطیلات) — فایل می‌تواند چند تایم‌فریم داشته باشد."""
     if len(rows) < 2:
         return rows
     best: list[tuple] = []
     cur: list[tuple] = [rows[0]]
     for prev, row in zip(rows, rows[1:]):
         gap = row[0] - prev[0]
-        if gap == 60 or gap > 3600:            # یک دقیقه، یا پرش تعطیلات
+        if gap == 60 or gap > 3600:
             cur.append(row)
         else:
             if len(cur) > len(best):
@@ -185,50 +170,113 @@ def _m1_run(rows: list[tuple]) -> list[tuple]:
     return best
 
 
-def read_hcc(path: Path) -> list[Candle]:
-    """فایل تاریخ خود MT5 (`.hcc` داخل `bases/<server>/history/<symbol>/`).
-    قالب مستند نیست؛ چند چیدمان و آفست را امتحان می‌کنیم و فقط آنچه
-    «زمان صعودی + قیمت معقول» می‌دهد قبول می‌شود."""
+def _epo(c: float) -> float:
+    return 1.55e9 <= c <= 1.95e9
+
+
+def _probe_layout(raw: bytes) -> tuple[int, int, float] | None:
+    """اندازهٔ رکورد و آفست زمانی را از خود داده پیدا کن: بیشترین تعداد زمانِ
+    معقول با گام مضرب ۶۰ ثانیه."""
     import struct
 
-    raw = path.read_bytes()
-    if len(raw) < 60 * 500:
-        return []
-    best: list[Candle] = []
-    for fmt, size in _HCC_LAYOUTS:
-        n = len(raw) // size
-        if n < 500:
+    best: tuple[int, int, float] | None = None
+    best_score = 0.0
+    for size in _HCC_SIZES:
+        if len(raw) // size < 500:
             continue
-        for off in (0, 4, 8, 12, 16, 24, 32, 48, 64):
-            if off >= len(raw):
-                continue
-            times: list[int] = []
-            closes: list[float] = []
-            rows: list[tuple[int, float, float, float, float, int]] = []
+        for off in range(0, min(size, 16)):
+            prev = None
+            good = total = 0
             pos = off
-            while pos + size <= len(raw):
-                try:
-                    vals = struct.unpack_from(fmt, raw, pos)
-                except struct.error:
-                    break
-                t = vals[0]
-                o, h, l, c = vals[1], vals[2], vals[3], vals[4]
-                vol = vals[5]
-                if not (946684800 <= t <= 4102444800) or min(o, h, l, c) <= 0:
-                    times = []
-                    break
-                times.append(t)
-                closes.append(c)
-                rows.append((t, o, h, l, c, int(vol))) 
+            while pos + 8 <= len(raw):
+                (t,) = struct.unpack_from("<q", raw, pos)
                 pos += size
-            rows = _m1_run(rows)
-            if rows and _plausible([r[0] for r in rows], [r[4] for r in rows]) \
-                    and len(rows) > len(best):
-                best = [Candle(t=t, open=o, high=h, low=l, close=c, ticks=max(0, v),
-                               volume=float(max(0, v)), big_ticks=0, flips=0, span_sec=60,
-                               up_vol=0.0, down_vol=0.0, vwap_dist_bp=0.0)
-                        for t, o, h, l, c, v in rows]
+                if not _epo(t):
+                    continue
+                total += 1
+                if prev is not None and 0 < t - prev <= 3 * 86400 and (t - prev) % 60 == 0:
+                    good += 1
+                prev = t
+            if total < 500:
+                continue
+            score = good / total * total ** 0.5
+            if score > best_score:
+                best_score = score
+                best = (size, off, good / total)
     return best
+
+
+def _records(raw: bytes, size: int, off: int) -> list[tuple]:
+    """رکوردها را با جای قیمت درست بخوان (اول double، اگر جواب نداد float32)."""
+    import struct
+
+    for price_slot in _HCC_PRICE_SLOTS:
+        if price_slot + 32 > size:
+            continue
+        rows: list[tuple] = []
+        for pos in range(off, len(raw) - size + 1, size):
+            (t,) = struct.unpack_from("<q", raw, pos)
+            if not _epo(t):
+                continue
+            o, h_, l_, c = struct.unpack_from("<4d", raw, pos + price_slot)
+            if not (0.01 < min(o, h_, l_, c) < 1e6):
+                continue
+            if h_ < max(o, c) - 1e-9 or l_ > min(o, c) + 1e-9:
+                continue
+            rows.append((int(t), o, h_, l_, c, 0))
+        if len(rows) >= 500:
+            return rows
+    # تلاش با float32
+    for price_slot in _HCC_PRICE_SLOTS:
+        if price_slot + 16 > size:
+            continue
+        rows = []
+        for pos in range(off, len(raw) - size + 1, size):
+            (t,) = struct.unpack_from("<q", raw, pos)
+            if not _epo(t):
+                continue
+            o, h_, l_, c = struct.unpack_from("<4f", raw, pos + price_slot)
+            if not (0.01 < min(o, h_, l_, c) < 1e6):
+                continue
+            rows.append((int(t), float(o), float(h_), float(l_), float(c), 0))
+        if len(rows) >= 500:
+            return rows
+    return []
+
+
+def read_hcc(path: Path) -> list[Candle]:
+    """فایل تاریخ خود MT5 (`.hcc` در `Bases/<server>/history/<symbol>/`).
+    قالب مستند نیست: اندازهٔ رکورد و آفست زمان از خود داده حدس زده و اعتبارسنجی می‌شود."""
+    raw = path.read_bytes()
+    if len(raw) < 500 * 40:
+        return []
+    probe = _probe_layout(raw)
+    if not probe:
+        return []
+    size, off, _ratio = probe
+    rows = _records(raw, size, off)
+    rows = _m1_run(rows)
+    return [Candle(t=t, open=o, high=h_, low=l_, close=c, ticks=0, volume=0.0,
+                   big_ticks=0, flips=0, span_sec=60, up_vol=0.0, down_vol=0.0,
+                   vwap_dist_bp=0.0)
+            for t, o, h_, l_, c, _v in rows]
+
+
+def inspect_hcc(path: Path) -> dict:
+    """برای وقتی که خواندن نشد: چه دید و چرا رد کرد."""
+    raw = path.read_bytes()
+    probe = _probe_layout(raw)
+    out: dict = {"bytes": len(raw), "head": raw[:96].hex(" "), "layout": None, "bars": 0}
+    if probe:
+        size, off, ratio = probe
+        rows = _m1_run(_records(raw, size, off))
+        out.update(layout={"record": size, "time_off": off, "ratio": round(ratio, 3)},
+                   raw_records=len(_records(raw, size, off)), bars=len(rows))
+        if rows:
+            out["first"] = rows[0][0]
+            out["last"] = rows[-1][0]
+            out["close"] = round(rows[-1][4], 2)
+    return out
 
 
 def discover(path: str | Path) -> list[Path]:
