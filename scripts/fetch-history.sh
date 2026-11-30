@@ -113,16 +113,25 @@ if [[ -n "$editor" && -f "$scripts_dir/ExportHistory.mq5" ]]; then
   if [[ -f "$scripts_dir/ExportHistory.ex5" ]]; then
     say "✅ کامپایل شد: ExportHistory.ex5"
   else
-    say "کامپایل خودکار نشد (بالا را ببین). دستی: MetaEditor → ExportHistory.mq5 → F7"
-    say "مسیر فایل: $scripts_dir/ExportHistory.mq5"
+    if [[ -s /tmp/metaeditor.out ]]; then
+      echo "  --- خروجی MetaEditor ---"
+      tail -n 8 /tmp/metaeditor.out | sed 's/^/  /'
+    fi
+    command -v xvfb-run >/dev/null 2>&1 || say "نکته: xvfb نصب نیست و MetaEditor بدون نمایش اجرا نمی‌شود — ولی لازمش نداری، پایین را بخوان."
+    say "دستی (اختیاری): MetaEditor → ExportHistory.mq5 → F7"
   fi
 fi
 
 cat <<EOF
 
-قدم آخر (یک بار، خودت):
-  ۱. MT5 را باز کن و چارت XAUUSD_i روی M1 بگذار، کمی با Home عقب برو تا تاریخ دانلود شود.
-  ۲. در پنجرهٔ Navigator → Scripts → ExportHistory را روی چارت بکش (InpDays = 730).
-  ۳. برگرد لینوکس و همین دستور را دوباره بزن:
+مهم‌ترین کار (بدون هیچ کامپایلی) — تاریخ را خود ترمینال دانلود کند:
+  ۱. MT5 را باز کن، چارت XAUUSD_i را روی M1 بگذار.
+  ۲. چند بار Home بزن تا کندل‌های قدیمی بالا بیایند (MT5 از الپاری می‌گیرد و در
+     bases/<server>/history/XAUUSD_i/*.hcc می‌نویسد).
+  ۳. همین دستور را دوباره بزن:
        ./scripts/fetch-history.sh
+  اسکریپت خودش .hcc را می‌خواند؛ اکسپورت و کامپایل لازم نیست.
+
+اگر خواستی بازهٔ دقیق ۷۳۰ روز را با اسکریپت بگیری (اختیاری):
+  Navigator → Scripts → ExportHistory  (اگر .ex5 نبود، در MetaEditor F7)
 EOF
