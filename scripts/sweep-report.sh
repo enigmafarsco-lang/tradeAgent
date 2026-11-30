@@ -13,6 +13,8 @@ HORIZONS="${HORIZONS:-1,3,15,60,120}"
 MODELS="${MODELS:-all}"
 HISTORY="${HISTORY:-}"
 STRIDE="${STRIDE:-1}"
+contig=()
+[[ "${CONTIGUOUS:-0}" == "1" ]] && contig=(--tsfm-contiguous)
 hist=()
 [[ -n "$HISTORY" ]] && hist=(--history "$HISTORY")
 DATA="${DATA:-$HOME/trade-mcp/logs}"
@@ -35,7 +37,7 @@ fi
 
 printf '\n\033[1;35m══ سنجش: %s · افق %s ══\033[0m\n' "$MODELS" "$HORIZONS"
 ./scripts/studio.sh --bench --tsfm-only --data "$DATA" --predictor tsfm \
-  --tsfm "$MODELS" "${hist[@]}" --tsfm-stride "$STRIDE" --tsfm-horizons "$HORIZONS" 2>&1 | tee "$LOG"
+  --tsfm "$MODELS" "${hist[@]}" --tsfm-stride "$STRIDE" "${contig[@]}" --tsfm-horizons "$HORIZONS" "$@" 2>&1 | tee "$LOG"
 
 {
   echo "# سنجش مدل‌های بنیادی — ${STAMP}"
