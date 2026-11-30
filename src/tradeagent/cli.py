@@ -139,6 +139,8 @@ def build_parser() -> argparse.ArgumentParser:
                           help="هر چند کندل یک‌بار از مدل بپرس (۲ = سریع‌تر ولی درشت‌تر)")
     p_studio.add_argument("--tsfm-device", dest="tsfm_device", default=None,
                           help="cpu یا cuda (پیش‌فرض: خودکار — اگر کارت هست، cuda)")
+    p_studio.add_argument("--history-pull", dest="history_pull", default=None,
+                          help="تاریخ M1 را از پل trade-mcp بکش و در این مسیر CSV کن")
     p_studio.add_argument("--history-inspect", dest="history_inspect", default=None,
                           help="یک فایل .hcc را بشکاف: چیدمان رکورد، بارها، سربرگ")
     p_studio.add_argument("--history-where", dest="history_where", action="store_true",
@@ -417,6 +419,69 @@ def cmd_lab_all(cfg: Any, args: Any) -> int:
         encoding="utf-8",
     )
     print(f"  فهرست: {index}")
+    return 0
+
+
+def cmd_history_pull(cfg: Any, args: Any) -> int:
+    """بارهای M1 را از پل می‌کشد و CSV می‌کند.
+
+    خودِ درخواست بزرگ باعث می‌شود MT5 تاریخ را از سرور بروکر دانلود و در
+    `Bases/.../history/` کش کند؛ پس چند بار تلاش می‌کنیم و بیشترین را نگه می‌داریم.
+    """
+    import datetime as _dt
+
+    from .mcp_client import _as_text, mcp_from_config
+
+    out = Path(args.history_pull).expanduser()
+    symbol = args.symbol or "XAUUSD_i"
+    want = int(getattr(args, "history_count", 0) or 600_000)
+    client = mcp_from_config(cfg)
+    if not client.command:
+        print("  پل MCP تنظیم نشده (mcp.server_cmd).")
+        return 1
+    best: list[list[Any]] = []
+    try:
+        client.start()
+        for attempt in range(1, 7):
+            try:
+                raw = client.call_tool("get_candles",
+                                       {"symbol": symbol, "timeframe": "M1", "count": want})
+            except Exception as exc:                 # noqa: BLE001
+                print(f"  تلاش {attempt}: {type(exc).__name__}: {exc}")
+                break
+            text = _as_text(raw) if isinstance(raw, dict) else str(raw)
+            rows = []
+            try:
+                payload = json.loads(text) if text.strip().startswith("{") else {}
+            except json.JSONDecodeError:
+                payload = {}
+            if not payload and isinstance(raw, dict):
+                payload = raw
+            data = payload.get("data") if isinstance(payload, dict) else None
+            if isinstance(data, list) and data:
+                rows = data
+            print(f"  تلاش {attempt}: {len(rows):,} کندل")
+            if len(rows) > len(best):
+                best = rows
+            if len(rows) >= want * 0.95:
+                break
+    finally:
+        client.close()
+    if not best:
+        print("  هیچ کندلی نیامد. اگر EA/Python سرور بالا نیست، اول `trade-mcp serve`.")
+        return 1
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with out.open("w", encoding="utf-8") as fh:
+        fh.write("Date,Time,Open,High,Low,Close,TickVolume\n")
+        for r in best:
+            t = int(r[0])
+            stamp = _dt.datetime.fromtimestamp(t, _dt.timezone.utc)
+            fh.write(f"{stamp:%Y.%m.%d},{stamp:%H:%M},{r[1]},{r[2]},{r[3]},{r[4]},"
+                     f"{int(float(r[5] or 0))}\n")
+    a = _dt.datetime.fromtimestamp(int(best[0][0]), _dt.timezone.utc)
+    b = _dt.datetime.fromtimestamp(int(best[-1][0]), _dt.timezone.utc)
+    print(f"  ✅ {len(best):,} کندل M1 · {a:%Y-%m-%d} → {b:%Y-%m-%d} → {out}")
+    print(f"  سنجش: HISTORY=\"{out}\" CONTIGUOUS=1 ./scripts/sweep-report.sh")
     return 0
 
 
@@ -957,6 +1022,8 @@ def cmd_studio(cfg: Any, args: Any) -> int:
         return 0
 
     print(f"═══ استودیو: {symbol} · گام {args.step_min} دقیقه · افق {args.horizon} کندل ═══")
+    if getattr(args, "history_pull", None):
+        return cmd_history_pull(cfg, args)
     if getattr(args, "history_inspect", False):
         import datetime as _dt
 
