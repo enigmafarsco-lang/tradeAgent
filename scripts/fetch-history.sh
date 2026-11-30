@@ -100,15 +100,21 @@ else
   say "پوشهٔ Scripts ترمینال پیدا نشد؛ فایل را دستی از mt5/Scripts کپی کن."
 fi
 
-editor=$(find "$PREFIX/drive_c" -maxdepth 8 -type f -iname 'metaeditor64.exe' 2>/dev/null | head -n 1 || true)
+editor=$(find "$PREFIX/drive_c" -maxdepth 8 -type f \( -iname 'metaeditor64.exe' -o -iname 'metaeditor.exe' \) 2>/dev/null | head -n 1 || true)
 if [[ -n "$editor" && -f "$scripts_dir/ExportHistory.mq5" ]]; then
   win="Z:${scripts_dir//\//\\}/ExportHistory.mq5"
-  say "کامپایل با MetaEditor…"
-  wine "$editor" "/compile:$win" /log >/dev/null 2>&1 || true
+  log="${scripts_dir}/ExportHistory.log"
+  rm -f "$scripts_dir/ExportHistory.ex5" "$log"
+  say "کامپایل با $(basename "$editor")…"
+  runner=()
+  command -v xvfb-run >/dev/null 2>&1 && runner=(xvfb-run -a)   # MetaEditor حتی headless هم X می‌خواهد
+  "${runner[@]}" wine "$editor" "/compile:$win" "/log:$log" >/tmp/metaeditor.out 2>&1 || true
+  [[ -f "$log" ]] && { echo "  --- گزارش MetaEditor ---"; sed -n '1,20p' "$log" | sed 's/^/  /'; }
   if [[ -f "$scripts_dir/ExportHistory.ex5" ]]; then
     say "✅ کامپایل شد: ExportHistory.ex5"
   else
-    say "کامپایل خودکار نشد؛ در MetaEditor فایل را باز کن و F7 بزن."
+    say "کامپایل خودکار نشد (بالا را ببین). دستی: MetaEditor → ExportHistory.mq5 → F7"
+    say "مسیر فایل: $scripts_dir/ExportHistory.mq5"
   fi
 fi
 
