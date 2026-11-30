@@ -340,7 +340,7 @@ def _resolve_server_cmd(command: str) -> str:
         import subprocess
 
         hit = subprocess.run(
-            ["find", str(_P.home()), "-maxdepth", "7", "-type", "f", "-name", head,
+            ["find", str(_P.home()), "-maxdepth", "9", "-type", "f", "-name", head,
              "-perm", "-u+x", "-print", "-quit"],
             capture_output=True, text=True, timeout=25,
         ).stdout.strip().splitlines()

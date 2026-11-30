@@ -101,16 +101,16 @@ void TradeAgentDumpHistory()
 }
 """
 text2 = text + dump
-pat = re.compile(r"(void\s+OnTick\s*\([^)]*\)\s*\{)")
+pat = re.compile(r"(void\s+On(?:Tick|Timer|Init)\s*\([^)]*\)\s*\{)")
 m = pat.search(text2)
 if not m:
-    print("  ! OnTick پیدا نشد؛ تزریق انجام نشد")
+    print("  ! هیچ‌کدام از OnTick/OnTimer/OnInit پیدا نشد؛ تزریق انجام نشد")
 else:
     hook = ("\n   static bool _taDumped=false;\n"
             "   if(!_taDumped){ _taDumped=true; TradeAgentDumpHistory(); }\n")
     text2 = text2[:m.end()] + hook + text2[m.end():]
     f.write_text(text2, encoding="utf-8")
-    print(f"  تزریق شد در {f.name} (OnTick → TradeAgentDumpHistory)")
+    print(f"  تزریق شد در {f.name} ({m.group(0).split(chr(32))[1].split('(')[0]} → TradeAgentDumpHistory)")
 PY
 
 step "۳) کامپایل کانکتور با MetaEditor"
@@ -233,8 +233,9 @@ step "۵) صبر برای فایل دامپ تاریخ از خود کانکتو�
 files_dir="$(find "$PREFIX/drive_c" -maxdepth 9 -type d -path '*MQL5/Files' 2>/dev/null | head -n 1)"
 dump_csv="${files_dir:-/nonexistent}/harvester/history/XAUUSD_i_M1.csv"
 found=0
-for i in $(seq 1 30); do
+for i in $(seq 1 72); do                 # تا ۶ دقیقه: دانلود ۷۳۰ روز طول می‌کشد
   if [ -s "$dump_csv" ]; then found=1; break; fi
+  [ $((i % 12)) = 0 ] && say "  … منتظر دامپ ($((i * 5)) ثانیه)"
   sleep 5
 done
 if [ "$found" = "1" ]; then
