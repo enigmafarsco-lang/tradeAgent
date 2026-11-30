@@ -69,9 +69,11 @@ if [ -z "$editor" ]; then
   exit 1
 fi
 win="Z:${mq5//\//\\}"
+ex5="${mq5%.mq5}.ex5"
 log="${mq5%.mq5}.log"
-rm -f "${mq5%.mq5}.ex5" "$log"
+log_win="Z:${log//\//\\}"
 say "  فایل: $mq5"
+
 runners=()
 if [ -n "${DISPLAY:-}" ]; then
   say "  نمایش: $DISPLAY (همان ترمینال باز)"
@@ -82,14 +84,34 @@ else
   say "  نمایش ندارد و xvfb نیست؛ نصبش می‌کنم (یک بار رمز sudo)"
   sudo apt-get install -y -q xvfb >/dev/null 2>&1 && runners=(xvfb-run -a) || true
 fi
-"${runners[@]}" wine "$editor" "/compile:$win" "/log:Z:${log//\//\\}" >/tmp/metahist.out 2>&1 || true
-[ -f "$log" ] && sed -n '1,6p' "$log" | sed 's/^/    /'
-if [ -f "${mq5%.mq5}.ex5" ]; then
-  ok "کامپایل شد — MT5 خودش EA را دوباره لود می‌کند"
+
+# نصب MT5 پرتابل است (داده داخل پوشهٔ نصب)، پس MetaEditor هم معمولاً /portable می‌خواهد.
+# چند ترکیب را امتحان می‌کنیم تا یکی ex5 بسازد.
+try_compile() {   # $1 = توضیح، بقیه = سوییچ‌ها
+  local label="$1"; shift
+  rm -f "$ex5"
+  printf '  تلاش: %s\n' "$label"
+  "${runners[@]}" wine "$editor" "$@" "/compile:$win" "/log:$log_win" >/tmp/metahist.out 2>&1 || true
+  if [ -f "$ex5" ]; then
+    ok "کامپایل شد ($label) — MT5 خودش EA را دوباره لود می‌کند"
+    return 0
+  fi
+  if [ -f "$log" ]; then
+    sed -n '1,4p' "$log" | sed 's/^/    /'
+  fi
+  return 1
+}
+
+if try_compile "portable" /portable \
+   || try_compile "بدون سوییچ اضافه" \
+   || try_compile "portable + inc" /portable "/inc:Z:${mq5%/*}" \
+   || try_compile "portable + data" /portable "/data:Z:${PREFIX//\//\\}/drive_c/Program Files/MetaTrader 5"; then
+  :
 else
-  bad "کامپایل نشد. خروجی:"
+  bad "کامپایل با MetaEditor از خط فرمان نشد. دلایل رایج:"
+  say "  · MetaEditor64.exe نسخهٔ ۶۴ بیتی است و wine شما wine64 می‌خواهد"
+  say "  · فایل قفل است چون MT5 باز است → یک بار MT5 را ببند و دوباره"
   tail -n 6 /tmp/metahist.out | sed 's/^/    /'
-  say "  اگر MT5 باز است، در MetaEditor فایل را باز کن و F7؛ بعد همین اسکریپت را دوباره بزن."
   exit 1
 fi
 
