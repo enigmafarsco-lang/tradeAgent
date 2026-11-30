@@ -1,0 +1,66 @@
+"""خواندن تاریخ M1 بروکر (اکسپورت MT5) — چند قالب متداول."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from tradeagent.history import load_bars, read_csv, summary
+
+
+def _write(tmp_path: Path, name: str, text: str) -> Path:
+    p = tmp_path / name
+    p.write_text(text, encoding="utf-8")
+    return p
+
+
+def test_raw_mt5_export(tmp_path: Path) -> None:
+    p = _write(tmp_path, "raw.csv",
+               "2024.01.02,00:00,2062.50,2063.10,2061.90,2062.80,120,0\n"
+               "2024.01.02,00:01,2062.80,2063.40,2062.60,2063.20,90,0\n")
+    cs = read_csv(p)
+    assert len(cs) == 2
+    assert cs[0].close == pytest.approx(2062.8)
+    assert cs[0].ticks == 120
+    assert cs[1].t - cs[0].t == 60
+
+
+def test_header_with_semicolon_and_decimal_comma(tmp_path: Path) -> None:
+    p = _write(tmp_path, "hdr.csv",
+               "Date;Time;Open;High;Low;Close;Volume\n"
+               "2024.01.03;10:00;2064,10;2065,00;2063,90;2064,80;77\n")
+    cs = read_csv(p)
+    assert len(cs) == 1
+    assert cs[0].open == pytest.approx(2064.1)
+    assert cs[0].ticks == 77
+
+
+def test_single_datetime_column(tmp_path: Path) -> None:
+    p = _write(tmp_path, "dt.csv", "2024-01-04 00:00:00,2066.0,2067.0,2065.0,2066.5,55\n")
+    cs = read_csv(p)
+    assert len(cs) == 1 and cs[0].close == pytest.approx(2066.5)
+
+
+def test_bad_rows_are_skipped(tmp_path: Path) -> None:
+    p = _write(tmp_path, "bad.csv",
+               "2024.01.02,00:00,2062.5,2063.1,2061.9,2062.8,10\n"
+               "garbage line\n"
+               "2024.01.02,00:02,,,,,0\n"
+               "2024.01.02,00:03,2063.0,2063.4,2062.7,2063.1,12\n")
+    cs = read_csv(p)
+    assert len(cs) == 2
+
+
+def test_folder_merge_sorts_and_dedupes(tmp_path: Path) -> None:
+    _write(tmp_path, "a.csv", "2024.01.02,00:01,1,1,1,2,1\n2024.01.02,00:00,1,1,1,1,1\n")
+    _write(tmp_path, "b.csv", "2024.01.02,00:01,1,1,1,2,1\n")   # تکراری
+    cs = load_bars(tmp_path)
+    assert len(cs) == 2
+    assert [c.close for c in cs] == [1.0, 2.0]
+    assert "2 کندل M1" in summary(cs)
+
+
+def test_empty_folder_raises(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        load_bars(tmp_path)

@@ -138,6 +138,9 @@ def build_parser() -> argparse.ArgumentParser:
                           help="هر چند کندل یک‌بار از مدل بپرس (۲ = سریع‌تر ولی درشت‌تر)")
     p_studio.add_argument("--tsfm-device", dest="tsfm_device", default=None,
                           help="cpu یا cuda (پیش‌فرض: خودکار — اگر کارت هست، cuda)")
+    p_studio.add_argument("--history", default=None,
+                          help="CSV بارهای M1 (یا پوشه‌اش) از بروکر — دو سال تاریخ الپاری "
+                               "به‌جای دو روز لاگ تیک")
     p_studio.add_argument("--tsfm-regime", dest="tsfm_regime", action="store_true",
                           help="جدول رژیم نوسان: در کندل‌های پرنوسان آیا جهت مدل سود می‌دهد؟")
     p_studio.add_argument("--tsfm-selftest", dest="tsfm_selftest", action="store_true",
@@ -778,6 +781,23 @@ def cmd_studio(cfg: Any, args: Any) -> int:
         return 0
 
     print(f"═══ استودیو: {symbol} · گام {args.step_min} دقیقه · افق {args.horizon} کندل ═══")
+    if getattr(args, "history", None) and getattr(args, "bench", False):
+        # بارهای M1 از فایل بروکر؛ نیازی به لاگ تیک نیست
+        from .history import load_bars, summary as _hist_summary
+
+        try:
+            cands = load_bars(args.history)
+        except (FileNotFoundError, ValueError) as exc:
+            print(f"  تاریخ‌فایل: {exc}")
+            return 1
+        print(f"  داده: {_hist_summary(cands)} · از {args.history}")
+        if len(cands) < 500:
+            print("  کندل کافی نیست (حداقل ۵۰۰ لازم است).")
+            return 1
+        if getattr(args, "tsfm_only", False):
+            print(f"  داده: {len(cands):,} کندل M1 · فقط مدل بنیادی")
+            return _bench_tsfm_zoo(cands, args)
+        return _bench_tsfm_zoo(cands, args)
     found = find_tick_files(root, symbol)
     # حتی وقتی --data می‌دهی، پوشه‌های logs زیرش را هم بگرد
     logs = [d for d in discover_tick_dirs(symbol, [root]) if str(d) != str(root)]

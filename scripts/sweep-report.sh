@@ -11,6 +11,10 @@ cd "$(dirname "$0")/.."
 
 HORIZONS="${HORIZONS:-1,3,15,60,120}"
 MODELS="${MODELS:-all}"
+HISTORY="${HISTORY:-}"
+STRIDE="${STRIDE:-1}"
+hist=()
+[[ -n "$HISTORY" ]] && hist=(--history "$HISTORY")
 DATA="${DATA:-$HOME/trade-mcp/logs}"
 STAMP="$(date -u +%Y-%m-%dT%H%MZ)"
 OUT="reports/tsfm-sweep-${STAMP}.md"
@@ -27,7 +31,7 @@ fi
 
 printf '\n\033[1;35m══ سنجش: %s · افق %s ══\033[0m\n' "$MODELS" "$HORIZONS"
 ./scripts/studio.sh --bench --tsfm-only --data "$DATA" --predictor tsfm \
-  --tsfm "$MODELS" --tsfm-horizons "$HORIZONS" 2>&1 | tee "$LOG"
+  --tsfm "$MODELS" "${hist[@]}" --tsfm-stride "$STRIDE" --tsfm-horizons "$HORIZONS" 2>&1 | tee "$LOG"
 
 {
   echo "# سنجش مدل‌های بنیادی — ${STAMP}"
